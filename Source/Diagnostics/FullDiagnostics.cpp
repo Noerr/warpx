@@ -987,6 +987,10 @@ FullDiagnostics::InitializeFieldFunctors (int lev)
     // Species index to loop over species that dump heat flux per species
     int i_Q_species = 0;
 
+    // Counter over m_J_per_species_index entries (one entry per jx_/jy_/jz_<species>
+    // occurrence, consumed here in directional order)
+    int i_J_species = 0;
+
     const auto nvar = static_cast<int>(m_varnames_fields.size());
     const auto nspec = static_cast<int>(m_pfield_species.size());
     const auto ntot = static_cast<int>(nvar + m_pfield_varnames.size() * nspec);
@@ -1030,6 +1034,16 @@ FullDiagnostics::InitializeFieldFunctors (int lev)
             } else if ( m_varnames_fields[comp] == "j"+field_names[idir] ){
                 m_all_field_functors[lev][comp] = std::make_unique<JFunctor>(idir, lev, m_crse_ratio, true, deposit_current);
                 deposit_current = false;
+            } else if ( m_varnames_fields[comp].starts_with("j"+field_names[idir]+"_")
+                        && m_varnames_fields[comp] != "j"+field_names[idir]+"_displacement" ){
+                // Per-species current density component. The JFunctor allocates a
+                // fresh per-species J at diagnostic time via DepositCurrent on
+                // local MultiFabs.
+                const int sp_idx = m_J_per_species_index[i_J_species];
+                m_all_field_functors[lev][comp] = std::make_unique<JFunctor>(idir, lev, m_crse_ratio, true,
+                                                                             /*deposit_current=*/false,
+                                                                             /*ncomp=*/1, /*species_index=*/sp_idx);
+                ++i_J_species;
             } else if ( m_varnames_fields[comp] == "j"+field_names[idir]+"_displacement" ) {
                     m_all_field_functors[lev][comp] = std::make_unique<JdispFunctor>(idir, lev, m_crse_ratio, true);
             } else if ( m_varnames_fields[comp] == "A"+field_names[idir] ){
