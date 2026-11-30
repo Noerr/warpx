@@ -210,6 +210,11 @@ void FiniteDifferenceSolver::CalculateCurrentAmpereCylindrical (
 
         Real const one_over_mu0 = 1._rt / PhysConst::mu0;
 
+        // Node of a PEC wall at r_max (see the Jz calculation)
+        const bool pec_rmax = (WarpX::field_boundary_hi[0] == FieldBoundaryType::PEC);
+        const int i_wall = WarpX::GetInstance().Geom(lev).Domain().bigEnd(0) + 1;
+        const int ncomps = 2*nmodes - 1;
+
         // Calculate the total current, using Ampere's law, on the same grid
         // as the E-field
         amrex::ParallelFor(tjr, tjtheta, tjz,
@@ -292,6 +297,19 @@ void FiniteDifferenceSolver::CalculateCurrentAmpereCylindrical (
 
                 // Skip field update in the embedded boundaries
                 if (update_Jz_arr && update_Jz_arr(i, j, 0) == 0) { return; }
+
+                // PEC wall at r_max: the guard B_theta is the even image of the
+                // interior value, so (1/r) d(r B_theta)/dr across the wall would
+                // read a spurious J_z = B_theta/(mu0 r_wall) at the wall node.
+                // The current that closes B_theta there is the image current in
+                // the conductor, not plasma current: take the current-free closure
+                // J_z = 0 at the wall node (r B_theta mirrored evenly), which is
+                // what the even mirror gives in Cartesian geometry. J_theta and
+                // J_r need no correction (B_r = 0 and dB_z/dr = 0 at the wall).
+                if (pec_rmax && i == i_wall) {
+                    for (int c = 0; c < ncomps; ++c) { Jz(i, j, 0, c) = 0._rt; }
+                    return;
+                }
 
                 // r on a nodal point (Jz is nodal in r)
                 Real const r = rmin + i*dr;
