@@ -4375,6 +4375,15 @@ Maxwell solver: kinetic-fluid hybrid
     grid-scale whistler there that only hyper-resistivity holds back. See the
     :ref:`theory section <theory-kinetic-fluid-hybrid-model>` for the multimode Ohm's law.
 
+    With ``true``, the nodal division uses :math:`\max(\rho, \bar\rho)`, where :math:`\bar\rho` is a
+    1-2-1 average of the nodal :math:`\rho` over the neighboring nodes. This lifts only nodes in a
+    local density dip (a node near the density floor next to dense plasma, whose own :math:`\rho`
+    would otherwise set the whistler time step limit) and changes smooth profiles at second order
+    in the cell size. With :pp:param:`hybrid_pic_model.holmstrom_vacuum_region`, the nodal current
+    in the Hall term leaves out the points that the vacuum treatment sets to :math:`E = 0` (as decided
+    by :pp:param:`hybrid_pic_model.vacuum_seam_switch_mode`), so that the Hall term does no net work
+    on the field across the plasma/vacuum seam.
+
 .. pp:param:: hybrid_pic_model.vacuum_seam_switch_mode
     :type: ``edge``, ``node`` or ``cell``
     :default: ``edge``
