@@ -4392,14 +4392,26 @@ Maxwell solver: kinetic-fluid hybrid
 
 .. pp:param:: hybrid_pic_model.hall_divide_at_nodes
     :type: ``bool``
-    :default: ``false``
+    :default: ``true``
     :optional:
 
-    Only in RZ geometry with :pp:param:`warpx.n_rz_azimuthal_modes` > 1. If ``true``, the Hall term
-    :math:`(\boldsymbol{J}-\boldsymbol{J}_i)\times\boldsymbol{B}/\rho` is divided by :math:`\rho` at the
-    nodes, before it is averaged to the staggered locations of :math:`\boldsymbol{E}`. If ``false``, the
-    averaged numerator is divided by the averaged :math:`\rho`. See the
+    If ``true``, the Hall term :math:`(\boldsymbol{J}-\boldsymbol{J}_i)\times\boldsymbol{B}/\rho` is
+    divided by :math:`\rho` at the nodes, before it is averaged to the staggered locations of
+    :math:`\boldsymbol{E}` (in RZ with :pp:param:`warpx.n_rz_azimuthal_modes` > 1, on the azimuthal
+    sample grid). If ``false``, the averaged numerator is divided by the averaged :math:`\rho`, the
+    ordering used before this option existed. That ordering is not energy conserving where
+    :math:`\rho` varies on the grid scale, for example at a density floor or a wall, and drives a
+    grid-scale whistler there that only hyper-resistivity holds back. See the
     :ref:`theory section <theory-kinetic-fluid-hybrid-model>` for the multimode Ohm's law.
+
+    With ``true``, the nodal division uses :math:`\max(\rho, \bar\rho)`, where :math:`\bar\rho` is a
+    1-2-1 average of the nodal :math:`\rho` over the neighboring nodes. This lifts only nodes in a
+    local density dip (a node near the density floor next to dense plasma, whose own :math:`\rho`
+    would otherwise set the whistler time step limit) and changes smooth profiles at second order
+    in the cell size. With :pp:param:`hybrid_pic_model.holmstrom_vacuum_region`, the nodal current
+    in the Hall term leaves out the points that the vacuum treatment sets to :math:`E = 0` (as decided
+    by :pp:param:`hybrid_pic_model.vacuum_seam_switch_mode`), so that the Hall term does no net work
+    on the field across the plasma/vacuum seam.
 
 .. pp:param:: hybrid_pic_model.vacuum_seam_switch_mode
     :type: ``edge``, ``node`` or ``cell``

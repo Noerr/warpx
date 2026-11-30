@@ -27,8 +27,73 @@
 
 #include <ablastr/coarsen/sample.H>
 
+#include <limits>
+
 using namespace amrex;
 using warpx::fields::FieldType;
+
+namespace
+{
+    /** 1-2-1 smoothed nodal charge density (component comp), used as the
+     *  floor of the nodal Hall weight with hybrid_pic_model.hall_divide_at_nodes:
+     *  the weight is 1/max(rho, smoothed rho), which lifts only nodes in a
+     *  local density dip (a near-floor node next to dense plasma) and changes
+     *  smooth profiles at O(dx^2). Any positive nodal weight keeps the nodal
+     *  Hall product energy conserving. Neighbors outside [ilo, ihi] in the
+     *  first direction are dropped (the radial boundaries in RZ). */
+    AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+    amrex::Real SmoothedNodalRho (
+        amrex::Array4<amrex::Real const> const& rho,
+        int i, int j, int k, int comp, int ilo, int ihi)
+    {
+        using namespace amrex::literals;
+        constexpr int dj = (AMREX_SPACEDIM >= 2) ? 1 : 0;
+        constexpr int dk = (AMREX_SPACEDIM == 3) ? 1 : 0;
+        amrex::Real acc = 0._rt, wsum = 0._rt;
+        for (int c = -dk; c <= dk; ++c) {
+        for (int b = -dj; b <= dj; ++b) {
+        for (int a = -1; a <= 1; ++a) {
+            if (i + a < ilo || i + a > ihi) { continue; }
+            const amrex::Real w = (a == 0 ? 2._rt : 1._rt) * (b == 0 ? 2._rt : 1._rt)
+                * (c == 0 ? 2._rt : 1._rt);
+            acc += w * rho(i+a, j+b, k+c, comp);
+            wsum += w;
+        }}}
+        return acc / wsum;
+    }
+
+    /** Nodal average of a Yee-staggered current component in which the points
+     *  the holmstrom vacuum branch sets to E = 0 (decision density, the
+     *  Yee-point average of rho, below the floor) count as zero. The weights
+     *  are the plain Yee-to-node weights, so with E = M A^T f the nodal Hall
+     *  product f = (A M (J - J_i)) x B w keeps sum_e J_e E_e = 0 under the
+     *  vacuum mask M. */
+    AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+    amrex::Real VacuumMaskedNodalJ (
+        amrex::Array4<amrex::Real const> const& J,
+        amrex::Array4<amrex::Real const> const& rho,
+        amrex::GpuArray<int,3> const& stag,
+        amrex::Real rho_floor, int i, int j, int k)
+    {
+        using namespace amrex::literals;
+        amrex::GpuArray<int,3> const nodal = {1, 1, 1};
+        amrex::GpuArray<int,3> const coarsen = {1, 1, 1};
+        // a cell-centered direction (stag == 0) has two contributing points
+        const int ni = (stag[0] == 0) ? 2 : 1;
+        const int nj = (stag[1] == 0) ? 2 : 1;
+        const int nk = (stag[2] == 0) ? 2 : 1;
+        amrex::Real sum = 0._rt;
+        for (int kk = 0; kk < nk; ++kk) {
+        for (int jj = 0; jj < nj; ++jj) {
+        for (int ii = 0; ii < ni; ++ii) {
+            const int ie = i - ii, je = j - jj, ke = k - kk;
+            const amrex::Real rho_dec =
+                ablastr::coarsen::sample::Interp(rho, nodal, stag, coarsen, ie, je, ke, 0);
+            if (rho_dec >= rho_floor) { sum += J(ie, je, ke); }
+        }}}
+        return sum / static_cast<amrex::Real>(ni*nj*nk);
+    }
+}
 
 #if !defined(WARPX_DIM_RZ) && !defined(WARPX_DIM_RCYLINDER) && !defined(WARPX_DIM_RSPHERE)
 namespace
@@ -97,6 +162,36 @@ namespace
             rho_cell_min = amrex::min(rho_cell_min, sum/static_cast<amrex::Real>(cnt));
         }}}
         return rho_cell_min;
+    }
+
+    /** VacuumMaskedNodalJ with the vacuum_seam_switch_mode decision density:
+     *  the points masked are exactly those the Yee pass sends to the
+     *  holmstrom vacuum branch. */
+    AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+    amrex::Real SeamMaskedNodalJ (
+        amrex::Array4<amrex::Real const> const& J,
+        amrex::Array4<amrex::Real const> const& rho,
+        amrex::GpuArray<int,3> const& stag,
+        VacuumSeamSwitchMode mode, amrex::Real rho_floor,
+        int i, int j, int k)
+    {
+        using namespace amrex::literals;
+        if (mode == VacuumSeamSwitchMode::Edge) {
+            return VacuumMaskedNodalJ(J, rho, stag, rho_floor, i, j, k);
+        }
+        const int ni = (stag[0] == 0) ? 2 : 1;
+        const int nj = (stag[1] == 0) ? 2 : 1;
+        const int nk = (stag[2] == 0) ? 2 : 1;
+        amrex::Real sum = 0._rt;
+        for (int kk = 0; kk < nk; ++kk) {
+        for (int jj = 0; jj < nj; ++jj) {
+        for (int ii = 0; ii < ni; ++ii) {
+            const int ie = i - ii, je = j - jj, ke = k - kk;
+            const amrex::Real rho_dec = (mode == VacuumSeamSwitchMode::Node) ?
+                NodalSwitchRho(rho, stag, ie, je, ke) : CellSwitchRho(rho, stag, ie, je, ke);
+            if (rho_dec >= rho_floor) { sum += J(ie, je, ke); }
+        }}}
+        return sum / static_cast<amrex::Real>(ni*nj*nk);
     }
 }
 #endif
@@ -210,6 +305,11 @@ void FiniteDifferenceSolver::CalculateCurrentAmpereCylindrical (
 
         Real const one_over_mu0 = 1._rt / PhysConst::mu0;
 
+        // Node of a PEC wall at r_max (see the Jz calculation)
+        const bool pec_rmax = (WarpX::field_boundary_hi[0] == FieldBoundaryType::PEC);
+        const int i_wall = WarpX::GetInstance().Geom(lev).Domain().bigEnd(0) + 1;
+        const int ncomps = 2*nmodes - 1;
+
         // Calculate the total current, using Ampere's law, on the same grid
         // as the E-field
         amrex::ParallelFor(tjr, tjtheta, tjz,
@@ -292,6 +392,19 @@ void FiniteDifferenceSolver::CalculateCurrentAmpereCylindrical (
 
                 // Skip field update in the embedded boundaries
                 if (update_Jz_arr && update_Jz_arr(i, j, 0) == 0) { return; }
+
+                // PEC wall at r_max: the guard B_theta is the even image of the
+                // interior value, so (1/r) d(r B_theta)/dr across the wall would
+                // read a spurious J_z = B_theta/(mu0 r_wall) at the wall node.
+                // The current that closes B_theta there is the image current in
+                // the conductor, not plasma current: take the current-free closure
+                // J_z = 0 at the wall node (r B_theta mirrored evenly), which is
+                // what the even mirror gives in Cartesian geometry. J_theta and
+                // J_r need no correction (B_r = 0 and dB_z/dr = 0 at the wall).
+                if (pec_rmax && i == i_wall) {
+                    for (int c = 0; c < ncomps; ++c) { Jz(i, j, 0, c) = 0._rt; }
+                    return;
+                }
 
                 // r on a nodal point (Jz is nodal in r)
                 Real const r = rmin + i*dr;
@@ -564,8 +677,15 @@ void FiniteDifferenceSolver::HybridPICSolveECylindrical (
     const bool include_external_fields = hybrid_model->m_add_external_fields;
 
     const bool holmstrom_vacuum_region = hybrid_model->m_holmstrom_vacuum_region;
+    const bool hall_div_nodes = hybrid_model->m_hall_divide_at_nodes;
+    const bool hall_mask_vacuum = hall_div_nodes && holmstrom_vacuum_region;
 
     auto & warpx = WarpX::GetInstance();
+    // Radial node range of the domain (axis or r_min to r_max), for the
+    // smoothed nodal Hall weight
+    const int ir_lo = warpx.Geom(lev).Domain().smallEnd(0);
+    const int ir_hi = warpx.Geom(lev).Domain().bigEnd(0) + 1;
+    const bool domain_has_axis = (m_rmin == 0._rt);
     const amrex::Real t_new = warpx.gett_new(lev);
     ablastr::fields::VectorField Bfield_external, Efield_external;
     if (include_external_fields) {
@@ -642,6 +762,7 @@ void FiniteDifferenceSolver::HybridPICSolveECylindrical (
         Array4<Real const> const& Br = Bfield[0]->const_array(mfi);
         Array4<Real const> const& Btheta = Bfield[1]->const_array(mfi);
         Array4<Real const> const& Bz = Bfield[2]->const_array(mfi);
+        Array4<Real const> const& rho = rhofield.const_array(mfi);
 
         Array4<Real> Br_ext, Btheta_ext, Bz_ext;
         if (include_external_fields) {
@@ -657,26 +778,40 @@ void FiniteDifferenceSolver::HybridPICSolveECylindrical (
         // Loop over the cells and update the nodal E field
         amrex::ParallelFor(mfi.tilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int /*k*/){
 
-            // interpolate the total current and the ion current to a nodal grid
-
-            // J_r is cell-centered in r. Its two neighbors of this node are
-            // averaged with their radius as weight. Below, the r component of
-            // J x B is averaged back from the nodes to the cell centers with
-            // weights 1/2. With this pair of averages, sum(r E.J) =
-            // sum(r_node enE_nodal.J_nodal) = 0: the Hall term does no work
-            // on the current.
-            // On the axis J_r (m = 0) vanishes by symmetry.
-            Real const r_node = rmin + i*dr;
-            Real jr_interp = 0._rt;
-            Real jir_interp = 0._rt;
-            if (r_node > 0.5_rt*dr) {
-                jr_interp = T_Algo::DownwardRadiusWeightedAverage(Jr, r_node, dr, i, j, 0, 0);
-                jir_interp = T_Algo::DownwardRadiusWeightedAverage(Jir, r_node, dr, i, j, 0, 0);
+            // interpolate the total current and the ion current to a nodal
+            // grid; with the nodal Hall division and the holmstrom vacuum
+            // treatment, the points the Yee pass sets to vacuum (E = 0)
+            // contribute no current (see VacuumMaskedNodalJ). The axis node
+            // keeps the plain average.
+            //
+            // Otherwise J_r, which is cell-centered in r, is averaged from its
+            // two neighbors of this node with their radius as weight. Below,
+            // the r component of J x B is averaged back from the nodes to the
+            // cell centers with weights 1/2. With this pair of averages,
+            // sum(r E.J) = sum(r_node enE_nodal.J_nodal) = 0: the Hall term
+            // does no work on the current. On the axis J_r (m = 0) vanishes by
+            // symmetry.
+            Real jr_interp, jtheta_interp, jz_interp, jir_interp, jit_interp, jiz_interp;
+            if (hall_mask_vacuum && !(domain_has_axis && i == 0)) {
+                jr_interp = VacuumMaskedNodalJ(Jr, rho, Jr_stag, rho_floor, i, j, 0);
+                jtheta_interp = VacuumMaskedNodalJ(Jtheta, rho, Jtheta_stag, rho_floor, i, j, 0);
+                jz_interp = VacuumMaskedNodalJ(Jz, rho, Jz_stag, rho_floor, i, j, 0);
+                jir_interp = VacuumMaskedNodalJ(Jir, rho, Jr_stag, rho_floor, i, j, 0);
+                jit_interp = VacuumMaskedNodalJ(Jit, rho, Jtheta_stag, rho_floor, i, j, 0);
+                jiz_interp = VacuumMaskedNodalJ(Jiz, rho, Jz_stag, rho_floor, i, j, 0);
+            } else {
+                Real const r_node = rmin + i*dr;
+                jr_interp = 0._rt;
+                jir_interp = 0._rt;
+                if (r_node > 0.5_rt*dr) {
+                    jr_interp = T_Algo::DownwardRadiusWeightedAverage(Jr, r_node, dr, i, j, 0, 0);
+                    jir_interp = T_Algo::DownwardRadiusWeightedAverage(Jir, r_node, dr, i, j, 0, 0);
+                }
+                jtheta_interp = Interp(Jtheta, Jtheta_stag, nodal, coarsen, i, j, 0, 0);
+                jz_interp = Interp(Jz, Jz_stag, nodal, coarsen, i, j, 0, 0);
+                jit_interp = Interp(Jit, Jtheta_stag, nodal, coarsen, i, j, 0, 0);
+                jiz_interp = Interp(Jiz, Jz_stag, nodal, coarsen, i, j, 0, 0);
             }
-            auto const jtheta_interp = Interp(Jtheta, Jtheta_stag, nodal, coarsen, i, j, 0, 0);
-            auto const jz_interp = Interp(Jz, Jz_stag, nodal, coarsen, i, j, 0, 0);
-            auto const jit_interp = Interp(Jit, Jtheta_stag, nodal, coarsen, i, j, 0, 0);
-            auto const jiz_interp = Interp(Jiz, Jz_stag, nodal, coarsen, i, j, 0, 0);
 
             // interpolate the B field to a nodal grid
             auto Br_interp = Interp(Br, Br_stag, nodal, coarsen, i, j, 0, 0);
@@ -702,6 +837,20 @@ void FiniteDifferenceSolver::HybridPICSolveECylindrical (
                 (jr_interp - jir_interp) * Btheta_interp
                 - (jtheta_interp - jit_interp) * Br_interp
             );
+
+            // Divide by rho at the nodes before the average to the Yee grid, so
+            // the Hall term stays energy conserving where rho varies; see
+            // hybrid_pic_model.hall_divide_at_nodes.
+            if (hall_div_nodes) {
+                const Real rho_node = rho(i, j, 0);
+                const Real rho_w = std::max(rho_node,
+                    SmoothedNodalRho(rho, i, j, 0, 0, ir_lo, ir_hi));
+                const Real inv_rho = (rho_node < rho_floor && holmstrom_vacuum_region) ?
+                    0._rt : 1._rt / std::max(rho_w, rho_floor);
+                enE_nodal(i, j, 0, 0) *= inv_rho;
+                enE_nodal(i, j, 0, 1) *= inv_rho;
+                enE_nodal(i, j, 0, 2) *= inv_rho;
+            }
         });
 
         if (cost && WarpX::load_balance_costs_update_algo == LoadBalanceCostsUpdateAlgo::Timers)
@@ -805,7 +954,8 @@ void FiniteDifferenceSolver::HybridPICSolveECylindrical (
                     // safety condition since we divide by rho
                     const auto rho_val_limited = std::max(rho_val, rho_floor);
 
-                    Er(i, j, 0) = (enE_r - grad_Pe) / rho_val_limited;
+                    Er(i, j, 0) = hall_div_nodes ? enE_r - grad_Pe / rho_val_limited
+                        : (enE_r - grad_Pe) / rho_val_limited;
                 }
 
                 // Resistive terms; see include_resistivity above.
@@ -883,7 +1033,8 @@ void FiniteDifferenceSolver::HybridPICSolveECylindrical (
                     // safety condition since we divide by rho
                     const auto rho_val_limited = std::max(rho_val, rho_floor);
 
-                    Etheta(i, j, 0) = (enE_t - grad_Pe) / rho_val_limited;
+                    Etheta(i, j, 0) = hall_div_nodes ? enE_t - grad_Pe / rho_val_limited
+                        : (enE_t - grad_Pe) / rho_val_limited;
                 }
 
                 // Resistive terms; see include_resistivity above.
@@ -954,7 +1105,8 @@ void FiniteDifferenceSolver::HybridPICSolveECylindrical (
                     // safety condition since we divide by rho
                     const auto rho_val_limited = std::max(rho_val, rho_floor);
 
-                    Ez(i, j, 0) = (enE_z - grad_Pe) / rho_val_limited;
+                    Ez(i, j, 0) = hall_div_nodes ? enE_z - grad_Pe / rho_val_limited
+                        : (enE_z - grad_Pe) / rho_val_limited;
                 }
 
                 // Resistive terms; see include_resistivity above.
@@ -1059,6 +1211,10 @@ void FiniteDifferenceSolver::HybridPICSolveECylindricalMultiMode (
     const bool include_hyper_resistivity_term = hybrid_model->m_include_hyper_resistivity_term;
     const bool holmstrom_vacuum_region = hybrid_model->m_holmstrom_vacuum_region;
     const bool hall_div_nodes = hybrid_model->m_hall_divide_at_nodes;
+    const bool hall_mask_vacuum = hall_div_nodes && holmstrom_vacuum_region;
+    // Radial node range of the domain, for the smoothed nodal Hall weight
+    const int ir_lo = WarpX::GetInstance().Geom(lev).Domain().smallEnd(0);
+    const int ir_hi = WarpX::GetInstance().Geom(lev).Domain().bigEnd(0) + 1;
 
     // Same term selection as HybridPICSolveECylindrical (the energy equation
     // and the resistive drag are not available in multimode).
@@ -1113,6 +1269,35 @@ void FiniteDifferenceSolver::HybridPICSolveECylindricalMultiMode (
         Array4<Real const> const& Btheta = Bfield[1]->const_array(mfi);
         Array4<Real const> const& Bz = Bfield[2]->const_array(mfi);
         Array4<Real const> const& rho = rhofield.const_array(mfi);
+
+        // Nodal average of J - J_i on the azimuthal samples in which the
+        // samples the Yee pass sets to vacuum (holmstrom, E = 0) count as
+        // zero; see VacuumMaskedNodalJ.
+        auto const masked_nodal_dJ = [=] AMREX_GPU_DEVICE (
+            Array4<Real const> const& J, Array4<Real const> const& Ji,
+            amrex::GpuArray<int, 3> const& stag, int i, int j, Real* dJ_th)
+        {
+            constexpr int NM = 2*MAX_PSEUDO_SPECTRAL_NMODES;
+            constexpr int NT = MAX_PSEUDO_SPECTRAL_NTHETA;
+            const int ni = (stag[0] == 0) ? 2 : 1;
+            const int nj = (stag[1] == 0) ? 2 : 1;
+            const Real w = 1._rt / static_cast<Real>(ni*nj);
+            for (int t = 0; t < n_theta; ++t) { dJ_th[t] = 0._rt; }
+            for (int jj = 0; jj < nj; ++jj) {
+            for (int ii = 0; ii < ni; ++ii) {
+                Real dJ_m[NM]{}, rho_m[NM]{};
+                for (int c = 0; c < ncomps; ++c) {
+                    dJ_m[c] = J(i-ii, j-jj, 0, c) - Ji(i-ii, j-jj, 0, c);
+                    rho_m[c] = Interp(rho, nodal, stag, coarsen, i-ii, j-jj, 0, c);
+                }
+                Real dJ_p[NT]{}, rho_p[NT]{};
+                inverse_az_ft(az_tab, dJ_m, dJ_p);
+                inverse_az_ft(az_tab, rho_m, rho_p);
+                for (int t = 0; t < n_theta; ++t) {
+                    if (rho_p[t] >= rho_floor) { dJ_th[t] += w * dJ_p[t]; }
+                }
+            }}
+        };
 
         amrex::ParallelFor(mfi.tilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int /*k*/){
 
@@ -1170,12 +1355,31 @@ void FiniteDifferenceSolver::HybridPICSolveECylindricalMultiMode (
             inverse_az_ft(az_tab, dJt_m, dJt_th);
             inverse_az_ft(az_tab, dJz_m, dJz_th);
 
-            Real rho_th[NT]{};
+            // With the holmstrom vacuum treatment, the samples the Yee pass
+            // sets to vacuum contribute no current; the axis node keeps the
+            // plain average.
+            if (hall_mask_vacuum && !on_axis) {
+                masked_nodal_dJ(Jr, Jir, Jr_stag, i, j, dJr_th);
+                masked_nodal_dJ(Jtheta, Jit, Jtheta_stag, i, j, dJt_th);
+                masked_nodal_dJ(Jz, Jiz, Jz_stag, i, j, dJz_th);
+            }
+
+            // Nodal rho and the floor of the nodal Hall weight,
+            // max(rho, smoothed rho); see SmoothedNodalRho.
+            Real rho_th[NT]{}, rho_w_th[NT]{};
             if (hall_div_nodes) {
-                Real rho_m[NM]{};
-                for (int c = 0; c < ncomps; ++c) { rho_m[c] = rho(i, j, 0, c); }
-                if (on_axis) { apply_axis_bc_scalar(nmodes, rho_m); }
+                Real rho_m[NM]{}, rhos_m[NM]{};
+                for (int c = 0; c < ncomps; ++c) {
+                    rho_m[c] = rho(i, j, 0, c);
+                    rhos_m[c] = SmoothedNodalRho(rho, i, j, 0, c, ir_lo, ir_hi);
+                }
+                if (on_axis) {
+                    apply_axis_bc_scalar(nmodes, rho_m);
+                    apply_axis_bc_scalar(nmodes, rhos_m);
+                }
                 inverse_az_ft(az_tab, rho_m, rho_th);
+                inverse_az_ft(az_tab, rhos_m, rho_w_th);
+                for (int t = 0; t < n_theta; ++t) { rho_w_th[t] = std::max(rho_th[t], rho_w_th[t]); }
             }
 
             Real er_th[NT]{}, et_th[NT]{}, ez_th[NT]{};
@@ -1185,7 +1389,7 @@ void FiniteDifferenceSolver::HybridPICSolveECylindricalMultiMode (
                 ez_th[t] = dJr_th[t] * Bt_th[t] - dJt_th[t] * Br_th[t];
                 if (hall_div_nodes) {
                     const Real inv_rho = (rho_th[t] < rho_floor && holmstrom_vacuum_region) ?
-                        0._rt : 1._rt / std::max(rho_th[t], rho_floor);
+                        0._rt : 1._rt / std::max(rho_w_th[t], rho_floor);
                     er_th[t] *= inv_rho;
                     et_th[t] *= inv_rho;
                     ez_th[t] *= inv_rho;
@@ -1548,12 +1752,14 @@ void FiniteDifferenceSolver::HybridPICSolveECartesian (
     const bool include_external_fields = hybrid_model->m_add_external_fields;
 
     const bool holmstrom_vacuum_region = hybrid_model->m_holmstrom_vacuum_region;
+    const bool hall_div_nodes = hybrid_model->m_hall_divide_at_nodes;
     // Decision-density sampling for the vacuum seam (VacuumSeamSwitchMode):
     // Edge is the legacy per-component average; Node and Cell give one
     // decision field for all three E components. The decision drives the
     // holmstrom vacuum branch when that treatment is on and the
     // density-floor selection of the guarded Hall term otherwise.
     const VacuumSeamSwitchMode switch_mode = hybrid_model->m_vacuum_seam_switch_mode;
+    const bool hall_mask_vacuum = hall_div_nodes && holmstrom_vacuum_region;
 
     auto & warpx = WarpX::GetInstance();
     const amrex::Real t_new = warpx.gett_new(lev);
@@ -1631,6 +1837,7 @@ void FiniteDifferenceSolver::HybridPICSolveECartesian (
         Array4<Real const> const& Bx = Bfield[0]->const_array(mfi);
         Array4<Real const> const& By = Bfield[1]->const_array(mfi);
         Array4<Real const> const& Bz = Bfield[2]->const_array(mfi);
+        Array4<Real const> const& rho = rhofield.const_array(mfi);
 
         Array4<Real> Bx_ext, By_ext, Bz_ext;
         if (include_external_fields) {
@@ -1642,15 +1849,27 @@ void FiniteDifferenceSolver::HybridPICSolveECartesian (
         // Loop over the cells and update the nodal E field
         amrex::ParallelFor(mfi.tilebox(), [=] AMREX_GPU_DEVICE (int i, int j, int k){
 
-            // interpolate the total plasma current to a nodal grid
-            auto const jx_interp = Interp(Jx, Jx_stag, nodal, coarsen, i, j, k, 0);
-            auto const jy_interp = Interp(Jy, Jy_stag, nodal, coarsen, i, j, k, 0);
-            auto const jz_interp = Interp(Jz, Jz_stag, nodal, coarsen, i, j, k, 0);
-
-            // interpolate the ion current to a nodal grid
-            auto const jix_interp = Interp(Jix, Jx_stag, nodal, coarsen, i, j, k, 0);
-            auto const jiy_interp = Interp(Jiy, Jy_stag, nodal, coarsen, i, j, k, 0);
-            auto const jiz_interp = Interp(Jiz, Jz_stag, nodal, coarsen, i, j, k, 0);
+            // interpolate the total plasma current and the ion current to a
+            // nodal grid; with the nodal Hall division and the holmstrom
+            // vacuum treatment, the points the Yee pass sets to vacuum
+            // (E = 0) contribute no current, so the Hall term stays energy
+            // conserving under the vacuum mask (see SeamMaskedNodalJ)
+            Real jx_interp, jy_interp, jz_interp, jix_interp, jiy_interp, jiz_interp;
+            if (hall_mask_vacuum) {
+                jx_interp = SeamMaskedNodalJ(Jx, rho, Jx_stag, switch_mode, rho_floor, i, j, k);
+                jy_interp = SeamMaskedNodalJ(Jy, rho, Jy_stag, switch_mode, rho_floor, i, j, k);
+                jz_interp = SeamMaskedNodalJ(Jz, rho, Jz_stag, switch_mode, rho_floor, i, j, k);
+                jix_interp = SeamMaskedNodalJ(Jix, rho, Jx_stag, switch_mode, rho_floor, i, j, k);
+                jiy_interp = SeamMaskedNodalJ(Jiy, rho, Jy_stag, switch_mode, rho_floor, i, j, k);
+                jiz_interp = SeamMaskedNodalJ(Jiz, rho, Jz_stag, switch_mode, rho_floor, i, j, k);
+            } else {
+                jx_interp = Interp(Jx, Jx_stag, nodal, coarsen, i, j, k, 0);
+                jy_interp = Interp(Jy, Jy_stag, nodal, coarsen, i, j, k, 0);
+                jz_interp = Interp(Jz, Jz_stag, nodal, coarsen, i, j, k, 0);
+                jix_interp = Interp(Jix, Jx_stag, nodal, coarsen, i, j, k, 0);
+                jiy_interp = Interp(Jiy, Jy_stag, nodal, coarsen, i, j, k, 0);
+                jiz_interp = Interp(Jiz, Jz_stag, nodal, coarsen, i, j, k, 0);
+            }
 
             // interpolate the B field to a nodal grid
             auto Bx_interp = Interp(Bx, Bx_stag, nodal, coarsen, i, j, k, 0);
@@ -1676,6 +1895,21 @@ void FiniteDifferenceSolver::HybridPICSolveECartesian (
                 (jx_interp - jix_interp) * By_interp
                 - (jy_interp - jiy_interp) * Bx_interp
             );
+
+            // Divide by rho at the nodes before the average to the Yee grid, so
+            // the Hall term stays energy conserving where rho varies; see
+            // hybrid_pic_model.hall_divide_at_nodes.
+            if (hall_div_nodes) {
+                const Real rho_node = rho(i, j, k);
+                const Real rho_w = std::max(rho_node,
+                    SmoothedNodalRho(rho, i, j, k, 0, std::numeric_limits<int>::min(),
+                                     std::numeric_limits<int>::max()));
+                const Real inv_rho = (rho_node < rho_floor && holmstrom_vacuum_region) ?
+                    0._rt : 1._rt / std::max(rho_w, rho_floor);
+                enE_nodal(i, j, k, 0) *= inv_rho;
+                enE_nodal(i, j, k, 1) *= inv_rho;
+                enE_nodal(i, j, k, 2) *= inv_rho;
+            }
         });
 
         if (cost && WarpX::load_balance_costs_update_algo == LoadBalanceCostsUpdateAlgo::Timers)
@@ -1786,7 +2020,8 @@ void FiniteDifferenceSolver::HybridPICSolveECartesian (
                 const auto rho_val_limited = (rho_dec < rho_floor)
                     ? rho_floor : std::max(rho_val, rho_floor);
 
-                Ex(i, j, k) = (enE_x - grad_Pe) / rho_val_limited;
+                Ex(i, j, k) = hall_div_nodes ? enE_x - grad_Pe / rho_val_limited
+                    : (enE_x - grad_Pe) / rho_val_limited;
             }
 
             // Resistive terms; see include_resistivity above.
@@ -1866,7 +2101,8 @@ void FiniteDifferenceSolver::HybridPICSolveECartesian (
                 const auto rho_val_limited = (rho_dec < rho_floor)
                     ? rho_floor : std::max(rho_val, rho_floor);
 
-                Ey(i, j, k) = (enE_y - grad_Pe) / rho_val_limited;
+                Ey(i, j, k) = hall_div_nodes ? enE_y - grad_Pe / rho_val_limited
+                    : (enE_y - grad_Pe) / rho_val_limited;
             }
 
             // Resistive terms; see include_resistivity above.
@@ -1944,7 +2180,8 @@ void FiniteDifferenceSolver::HybridPICSolveECartesian (
                 const auto rho_val_limited = (rho_dec < rho_floor)
                     ? rho_floor : std::max(rho_val, rho_floor);
 
-                Ez(i, j, k) = (enE_z - grad_Pe) / rho_val_limited;
+                Ez(i, j, k) = hall_div_nodes ? enE_z - grad_Pe / rho_val_limited
+                    : (enE_z - grad_Pe) / rho_val_limited;
             }
 
             // Resistive terms; see include_resistivity above.
