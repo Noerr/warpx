@@ -48,6 +48,15 @@
  * both x-home and y-home are 0. The gathers and scatters consume (x, y, z) as
  * a 3-vector and the underlying nodal shape weights route them to the right
  * field axes per dim (e.g. r = sqrt(x^2 + y^2) for RZ).
+ *
+ * Multimode RZ (n_rz_azimuthal_modes > 1): every node carries one marker per
+ * azimuthal sample theta_t = 2 pi t / n_theta of the multimode hybrid solver
+ * (HybridPICAzimuthalNTheta), each representing 1/n_theta of the node's
+ * annulus. The QDSMC grid fields then hold n_theta azimuthal samples per node
+ * (not modes): the velocity components are the cylindrical (r, theta, z)
+ * components at theta_t. Markers are pushed in Cartesian coordinates, so they
+ * move in theta as well, and are scattered with linear weights in (r, z,
+ * theta) onto the samples; K_e is still a convex average of the old values.
  */
 struct QdsmcPIdx
 {
@@ -67,6 +76,12 @@ struct QdsmcPIdx
         vx, vy, vz,
         // QDSMC transported scalars: weighted entropy and electron count.
         entropy, np_real,
+#if defined(WARPX_DIM_RZ)
+        // Azimuthal angle (current and home). With n_rz_azimuthal_modes > 1
+        // each node carries one marker per azimuthal sample of the multimode
+        // hybrid solver; with a single mode the angle stays 0.
+        theta, theta_node,
+#endif
         nattribs
     };
 };
@@ -105,6 +120,13 @@ public:
 
     using iterator = amrex::ParIterSoA<QdsmcPIdx::nattribs, 0>;
     using const_iterator = amrex::ParConstIterSoA<QdsmcPIdx::nattribs, 0>;
+
+    /**
+     * @brief Number of markers per node: the number of azimuthal samples of
+     *        the multimode hybrid solver in RZ with n_rz_azimuthal_modes > 1,
+     *        and 1 otherwise. The QDSMC grid fields carry this many components.
+     */
+    static int NumThetaMarkers ();
 
     /**
      * @brief Initialize one particle per grid node, at the node.

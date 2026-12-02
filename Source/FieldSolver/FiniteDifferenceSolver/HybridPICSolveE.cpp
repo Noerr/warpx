@@ -1196,10 +1196,13 @@ void FiniteDifferenceSolver::HybridPICSolveECylindricalMultiMode (
     const int ir_lo = WarpX::GetInstance().Geom(lev).Domain().smallEnd(0);
     const int ir_hi = WarpX::GetInstance().Geom(lev).Domain().bigEnd(0) + 1;
 
-    // Same term selection as HybridPICSolveECylindrical (the energy equation
-    // and the resistive drag are not available in multimode).
+    // Same term selection as HybridPICSolveECylindrical (the resistive drag is
+    // not available in multimode). With the electron energy equation the
+    // curl of grad(P_e)/(e n_e) is a source of B, so the pressure term stays
+    // in the Faraday solves.
     const bool include_resistivity = solve_for_Faraday;
-    const bool include_grad_pe = !solve_for_Faraday;
+    const bool include_grad_pe =
+        !solve_for_Faraday || hybrid_model->m_solve_electron_energy_equation;
 
     auto const& warpx = WarpX::GetInstance();
     const amrex::Real t_new = warpx.gett_new(lev);

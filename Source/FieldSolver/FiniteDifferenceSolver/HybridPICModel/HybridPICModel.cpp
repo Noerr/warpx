@@ -254,22 +254,27 @@ void HybridPICModel::AllocateLevelMFs (
     //     grid, computed each step from V_e = -(J_plasma - J_i)/(q_e n_e)
     //     and consumed by the QDSMC particle SetV step to advect the
     //     entropy carriers.
+    // In multimode RZ these hold the azimuthal samples of the QDSMC markers
+    // (QdsmcParticleContainer::NumThetaMarkers), not modes.
     if (m_solve_electron_energy_equation) {
+        int const ncomps_qdsmc =
+            (QdsmcParticleContainer::NumThetaMarkers() > 1) ?
+            QdsmcParticleContainer::NumThetaMarkers() : ncomps;
         fields.alloc_init(FieldType::hybrid_entropy_fp,
             lev, amrex::convert(ba, rho_nodal_flag),
-            dm, ncomps, ngRho, 0.0_rt);
+            dm, ncomps_qdsmc, ngRho, 0.0_rt);
         fields.alloc_init(FieldType::hybrid_qdsmc_weights_fp,
             lev, amrex::convert(ba, rho_nodal_flag),
-            dm, ncomps, ngRho, 0.0_rt);
+            dm, ncomps_qdsmc, ngRho, 0.0_rt);
         fields.alloc_init(FieldType::hybrid_electron_velocity_fp, Direction{0},
             lev, amrex::convert(ba, rho_nodal_flag),
-            dm, ncomps, ngRho, 0.0_rt);
+            dm, ncomps_qdsmc, ngRho, 0.0_rt);
         fields.alloc_init(FieldType::hybrid_electron_velocity_fp, Direction{1},
             lev, amrex::convert(ba, rho_nodal_flag),
-            dm, ncomps, ngRho, 0.0_rt);
+            dm, ncomps_qdsmc, ngRho, 0.0_rt);
         fields.alloc_init(FieldType::hybrid_electron_velocity_fp, Direction{2},
             lev, amrex::convert(ba, rho_nodal_flag),
-            dm, ncomps, ngRho, 0.0_rt);
+            dm, ncomps_qdsmc, ngRho, 0.0_rt);
     }
 
     // The "hybrid_rho_fp_temp" multifab is used to store the ion charge density
@@ -573,8 +578,13 @@ void HybridPICModel::InitData (const ablastr::fields::MultiFabRegister& fields)
             "(HybridPICAzimuthalFT.H).");
         WARPX_ALWAYS_ASSERT_WITH_MESSAGE(!m_add_external_fields,
             "hybrid_pic_model: external fields are not supported with n_rz_azimuthal_modes > 1.");
-        WARPX_ALWAYS_ASSERT_WITH_MESSAGE(!m_solve_electron_energy_equation,
-            "hybrid_pic_model: solve_electron_energy_equation is not supported with "
+        WARPX_ALWAYS_ASSERT_WITH_MESSAGE(
+            !(m_solve_electron_energy_equation && m_include_temperature_relaxation),
+            "hybrid_pic_model: the electron-ion relaxation (electron_ion_relaxation_rate) "
+            "of the electron energy equation is not supported with n_rz_azimuthal_modes > 1.");
+        WARPX_ALWAYS_ASSERT_WITH_MESSAGE(
+            !(m_solve_electron_energy_equation && m_joule_redirect_to_ions),
+            "hybrid_pic_model: joule_redirect_Te_threshold is not supported with "
             "n_rz_azimuthal_modes > 1.");
         WARPX_ALWAYS_ASSERT_WITH_MESSAGE(!m_has_per_species_eta && !m_has_resistive_drag,
             "hybrid_pic_model: per-species resistivity and resistive drag are not supported "
@@ -1380,6 +1390,16 @@ void HybridPICModel::QDSMCInitializeUe (int const lev) const
     Vey.setVal(0.0_rt);
     Vez.setVal(0.0_rt);
 
+#ifdef WARPX_DIM_RZ
+    // Multimode: V_e is nonlinear in rho, so it is formed on the azimuthal
+    // samples of the QDSMC markers; component t holds the cylindrical
+    // (r, theta, z) velocity at theta_t.
+    int const nmodes = WarpX::n_rz_azimuthal_modes;
+    int const ncomps = 2*nmodes - 1;
+    AzimuthalFTTable const az_tab(nmodes);
+    bool const domain_has_axis = (geom.ProbLo(0) == 0._rt);
+#endif
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
@@ -1397,6 +1417,44 @@ void HybridPICModel::QDSMCInitializeUe (int const lev) const
         amrex::Array4<amrex::Real>       const & Vez_arr = Vez.array(mfi);
 
         amrex::Box const & tbox = mfi.tilebox();
+
+#ifdef WARPX_DIM_RZ
+        if (nmodes > 1) {
+            amrex::ParallelFor(tbox, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            {
+                using ablastr::coarsen::sample::Interp;
+                constexpr int NM = 2*MAX_PSEUDO_SPECTRAL_NMODES;
+                constexpr int NT = MAX_PSEUDO_SPECTRAL_NTHETA;
+                amrex::Real dJr_m[NM]{}, dJt_m[NM]{}, dJz_m[NM]{}, rho_m[NM]{};
+                for (int c = 0; c < ncomps; ++c) {
+                    dJr_m[c] = Interp(Jpx, Jx_stag, nodal, coarsen, i, j, k, c)
+                             - Interp(Jix, Jx_stag, nodal, coarsen, i, j, k, c);
+                    dJt_m[c] = Interp(Jpy, Jy_stag, nodal, coarsen, i, j, k, c)
+                             - Interp(Jiy, Jy_stag, nodal, coarsen, i, j, k, c);
+                    dJz_m[c] = Interp(Jpz, Jz_stag, nodal, coarsen, i, j, k, c)
+                             - Interp(Jiz, Jz_stag, nodal, coarsen, i, j, k, c);
+                    rho_m[c] = rho_arr(i, j, k, c);
+                }
+                if (domain_has_axis && i == 0) {
+                    apply_axis_bc_vector_rt(nmodes, dJr_m, dJt_m);
+                    apply_axis_bc_scalar(nmodes, dJz_m);
+                    apply_axis_bc_scalar(nmodes, rho_m);
+                }
+                amrex::Real dJr_th[NT]{}, dJt_th[NT]{}, dJz_th[NT]{}, rho_th[NT]{};
+                inverse_az_ft(az_tab, dJr_m, dJr_th);
+                inverse_az_ft(az_tab, dJt_m, dJt_th);
+                inverse_az_ft(az_tab, dJz_m, dJz_th);
+                inverse_az_ft(az_tab, rho_m, rho_th);
+                for (int t = 0; t < az_tab.n_theta; ++t) {
+                    if (rho_th[t] <= rho_floor) { continue; }
+                    Vex_arr(i, j, k, t) = -dJr_th[t] / rho_th[t];
+                    Vey_arr(i, j, k, t) = -dJt_th[t] / rho_th[t];
+                    Vez_arr(i, j, k, t) = -dJz_th[t] / rho_th[t];
+                }
+            });
+            continue;
+        }
+#endif
 
         amrex::ParallelFor(tbox, [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
@@ -1442,6 +1500,14 @@ void HybridPICModel::QDSMCInitializeKe (int const lev) const
     // numerically O(1) for common plasma parameters.
     auto const kb_over_qe = PhysConst::kb / PhysConst::q_e;
 
+#ifdef WARPX_DIM_RZ
+    // Multimode: K_e on the azimuthal samples of the QDSMC markers, from the
+    // T_e and rho modes evaluated there.
+    int const nmodes = WarpX::n_rz_azimuthal_modes;
+    int const ncomps = 2*nmodes - 1;
+    AzimuthalFTTable const az_tab(nmodes);
+#endif
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
@@ -1454,6 +1520,28 @@ void HybridPICModel::QDSMCInitializeKe (int const lev) const
         amrex::Box const tbox = amrex::convert(mfi.tilebox(), Ke.ixType().toIntVect());
         amrex::Box       box  = tbox;
         box.grow(Ke.nGrowVect());
+
+#ifdef WARPX_DIM_RZ
+        if (nmodes > 1) {
+            amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            {
+                constexpr int NM = 2*MAX_PSEUDO_SPECTRAL_NMODES;
+                constexpr int NT = MAX_PSEUDO_SPECTRAL_NTHETA;
+                amrex::Real Te_m[NM]{}, rho_m[NM]{}, Te_th[NT]{}, rho_th[NT]{};
+                for (int c = 0; c < ncomps; ++c) {
+                    Te_m[c]  = Te_arr(i, j, k, c);
+                    rho_m[c] = rho_arr(i, j, k, c);
+                }
+                inverse_az_ft(az_tab, Te_m, Te_th);
+                inverse_az_ft(az_tab, rho_m, rho_th);
+                for (int t = 0; t < az_tab.n_theta; ++t) {
+                    amrex::Real const ne = amrex::max(rho_th[t], rho_floor) / PhysConst::q_e;
+                    Ke_arr(i, j, k, t) = Te_th[t] * std::pow(ne, 1.0_rt - gamma) * kb_over_qe;
+                }
+            });
+            continue;
+        }
+#endif
 
         amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
@@ -1500,6 +1588,16 @@ void HybridPICModel::QDSMCUpdateTe (int const lev) const
     auto const n_floor    = m_n_floor;
     auto const kb_over_qe = PhysConst::kb / PhysConst::q_e;
 
+#ifdef WARPX_DIM_RZ
+    // Multimode: recover T_e on the azimuthal samples and transform back to
+    // modes. On the axis node all samples are one physical point, so it takes
+    // the single ratio (sum_t K N_t)/(sum_t N_t) and keeps only m = 0.
+    int const nmodes = WarpX::n_rz_azimuthal_modes;
+    int const ncomps = 2*nmodes - 1;
+    AzimuthalFTTable const az_tab(nmodes);
+    bool const domain_has_axis = (warpx.Geom(lev).ProbLo(0) == 0._rt);
+#endif
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
@@ -1513,6 +1611,55 @@ void HybridPICModel::QDSMCUpdateTe (int const lev) const
         amrex::Box const tbox = amrex::convert(mfi.tilebox(), Te.ixType().toIntVect());
         amrex::Box       box  = tbox;
         box.grow(Te.nGrowVect());
+
+#ifdef WARPX_DIM_RZ
+        if (nmodes > 1) {
+            amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            {
+                constexpr int NM = 2*MAX_PSEUDO_SPECTRAL_NMODES;
+                constexpr int NT = MAX_PSEUDO_SPECTRAL_NTHETA;
+                int const n_theta = az_tab.n_theta;
+                amrex::Real Te_m[NM]{}, rho_m[NM]{}, Te_th[NT]{}, rho_th[NT]{};
+                for (int c = 0; c < ncomps; ++c) {
+                    Te_m[c]  = Te_arr(i, j, k, c);
+                    rho_m[c] = rho_arr(i, j, k, c);
+                }
+                bool const on_axis = domain_has_axis && i == 0;
+                if (on_axis) { apply_axis_bc_scalar(nmodes, rho_m); }
+                inverse_az_ft(az_tab, Te_m, Te_th);
+                inverse_az_ft(az_tab, rho_m, rho_th);
+                // Samples that received no weight keep their previous T_e.
+                bool updated = false;
+                if (on_axis) {
+                    amrex::Real K_sum = 0._rt, w_sum = 0._rt;
+                    for (int t = 0; t < n_theta; ++t) {
+                        K_sum += Ke_arr(i, j, k, t);
+                        w_sum += weights_arr(i, j, k, t);
+                    }
+                    if (w_sum > 0._rt) {
+                        amrex::Real const ne = amrex::max(rho_th[0] / PhysConst::q_e, n_floor);
+                        amrex::Real const Te_ax =
+                            K_sum / std::pow(ne, 1.0_rt - gamma) / w_sum / kb_over_qe;
+                        for (int t = 0; t < n_theta; ++t) { Te_th[t] = Te_ax; }
+                        updated = true;
+                    }
+                } else {
+                    for (int t = 0; t < n_theta; ++t) {
+                        amrex::Real const w = weights_arr(i, j, k, t);
+                        if (w <= 0._rt) { continue; }
+                        amrex::Real const ne = amrex::max(rho_th[t] / PhysConst::q_e, n_floor);
+                        Te_th[t] = Ke_arr(i, j, k, t) / std::pow(ne, 1.0_rt - gamma) / w / kb_over_qe;
+                        updated = true;
+                    }
+                }
+                if (!updated) { return; }
+                forward_az_ft(az_tab, Te_th, Te_m);
+                if (on_axis) { apply_axis_bc_scalar(nmodes, Te_m); }
+                for (int c = 0; c < ncomps; ++c) { Te_arr(i, j, k, c) = Te_m[c]; }
+            });
+            continue;
+        }
+#endif
 
         amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
@@ -1621,6 +1768,17 @@ void HybridPICModel::QDSMCAddJouleHeating (int const lev, amrex::Real const dt,
     amrex::MultiFab const & rhos_sum =
         *warpx.m_fields.get("hybrid_rho_species_sum_fp", lev);
 
+#ifdef WARPX_DIM_RZ
+    // Multimode: the source is nonlinear (|J|^2/n_e, the eta parser, the
+    // species fraction), so it is evaluated on the azimuthal samples and its
+    // modes are added to the T_e modes. The per-species resistivity overlay
+    // and the redirect are not available in multimode (ReadParameters).
+    int const nmodes = WarpX::n_rz_azimuthal_modes;
+    int const ncomps = 2*nmodes - 1;
+    AzimuthalFTTable const az_tab(nmodes);
+    bool const domain_has_axis = (warpx.Geom(lev).ProbLo(0) == 0._rt);
+#endif
+
     // Charged-species component index for redirect_E (matches QDSMCApplyIonHeating).
     int ion_comp = -1;
     for (auto const & spec_name : species_names) {
@@ -1669,6 +1827,66 @@ void HybridPICModel::QDSMCAddJouleHeating (int const lev, amrex::Real const dt,
             if (do_redirect) { redirect_arr = redirect_E->array(mfi); }
 
             amrex::Box const & tbox = mfi.tilebox();
+
+#ifdef WARPX_DIM_RZ
+            if (nmodes > 1) {
+                amrex::ParallelFor(tbox, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                {
+                    using ablastr::coarsen::sample::Interp;
+                    constexpr int NM = 2*MAX_PSEUDO_SPECTRAL_NMODES;
+                    constexpr int NT = MAX_PSEUDO_SPECTRAL_NTHETA;
+                    amrex::Real rho_m[NM]{}, rhos_m[NM]{}, rhosum_m[NM]{};
+                    amrex::Real jr_m[NM]{}, jt_m[NM]{}, jz_m[NM]{};
+                    for (int c = 0; c < ncomps; ++c) {
+                        rho_m[c]    = rho_arr(i, j, k, c);
+                        rhos_m[c]   = rhos_arr(i, j, k, c);
+                        rhosum_m[c] = rhosum_arr(i, j, k, c);
+                        jr_m[c] = Interp(Jpx, Jx_stag, nodal, coarsen, i, j, k, c);
+                        jt_m[c] = Interp(Jpy, Jy_stag, nodal, coarsen, i, j, k, c);
+                        jz_m[c] = Interp(Jpz, Jz_stag, nodal, coarsen, i, j, k, c);
+                    }
+                    bool const on_axis = domain_has_axis && i == 0;
+                    if (on_axis) {
+                        apply_axis_bc_scalar(nmodes, rho_m);
+                        apply_axis_bc_scalar(nmodes, rhos_m);
+                        apply_axis_bc_scalar(nmodes, rhosum_m);
+                        apply_axis_bc_vector_rt(nmodes, jr_m, jt_m);
+                        apply_axis_bc_scalar(nmodes, jz_m);
+                    }
+                    amrex::Real rho_th[NT]{}, rhos_th[NT]{}, rhosum_th[NT]{};
+                    amrex::Real jr_th[NT]{}, jt_th[NT]{}, jz_th[NT]{}, dTe_th[NT]{};
+                    inverse_az_ft(az_tab, rho_m, rho_th);
+                    inverse_az_ft(az_tab, rhos_m, rhos_th);
+                    inverse_az_ft(az_tab, rhosum_m, rhosum_th);
+                    inverse_az_ft(az_tab, jr_m, jr_th);
+                    inverse_az_ft(az_tab, jt_m, jt_th);
+                    inverse_az_ft(az_tab, jz_m, jz_th);
+                    bool any = false;
+                    for (int t = 0; t < az_tab.n_theta; ++t) {
+                        if (rho_th[t] <= rho_floor) { continue; }
+                        amrex::Real const ne = rho_th[t] / PhysConst::q_e;
+                        amrex::Real const f_s = rhos_th[t] / std::max(rhosum_th[t], rho_floor);
+                        amrex::Real const ns = f_s * ne / Z_s;
+                        amrex::Real const J2 = jr_th[t]*jr_th[t] + jt_th[t]*jt_th[t]
+                                             + jz_th[t]*jz_th[t];
+                        amrex::Real const eta_s_eff = eta(rho_th[t], std::sqrt(J2), t_new);
+                        amrex::Real const inv_ene = 1.0_rt / (PhysConst::q_e * ne);
+                        amrex::Real const dv2 = J2 * inv_ene * inv_ene;
+                        dTe_th[t] = dt * gamma_minus_1
+                                  * Z_s * PhysConst::q_e * PhysConst::q_e
+                                  * eta_s_eff * ns * dv2 / PhysConst::kb;
+                        any = true;
+                    }
+                    if (!any) { return; }
+                    amrex::Real dTe_m[NM]{};
+                    forward_az_ft(az_tab, dTe_th, dTe_m);
+                    if (on_axis) { apply_axis_bc_scalar(nmodes, dTe_m); }
+                    for (int c = 0; c < ncomps; ++c) { Te_arr(i, j, k, c) += dTe_m[c]; }
+                });
+                continue;
+            }
+#endif
+
             amrex::ParallelFor(tbox, [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
                 amrex::Real const rho_val = rho_arr(i,j,k);
@@ -2099,6 +2317,14 @@ void HybridPICModel::QDSMCFillElectronPressureFromTe (
 
     auto const rho_floor = PhysConst::q_e * m_n_floor;
 
+#ifdef WARPX_DIM_RZ
+    // Multimode: P_e = n_e k_B T_e is a product of two mode fields, formed on
+    // the azimuthal samples and transformed back.
+    int const nmodes = WarpX::n_rz_azimuthal_modes;
+    int const ncomps = 2*nmodes - 1;
+    AzimuthalFTTable const az_tab(nmodes);
+#endif
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
@@ -2109,6 +2335,31 @@ void HybridPICModel::QDSMCFillElectronPressureFromTe (
         amrex::Array4<amrex::Real const> const & rho_arr = rho.const_array(mfi);
 
         amrex::Box const & tbox = mfi.tilebox();
+
+#ifdef WARPX_DIM_RZ
+        if (nmodes > 1) {
+            amrex::ParallelFor(tbox, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            {
+                constexpr int NM = 2*MAX_PSEUDO_SPECTRAL_NMODES;
+                constexpr int NT = MAX_PSEUDO_SPECTRAL_NTHETA;
+                amrex::Real Te_m[NM]{}, rho_m[NM]{}, Te_th[NT]{}, rho_th[NT]{}, Pe_th[NT]{};
+                for (int c = 0; c < ncomps; ++c) {
+                    Te_m[c]  = Te_arr(i, j, k, c);
+                    rho_m[c] = rho_arr(i, j, k, c);
+                }
+                inverse_az_ft(az_tab, Te_m, Te_th);
+                inverse_az_ft(az_tab, rho_m, rho_th);
+                for (int t = 0; t < az_tab.n_theta; ++t) {
+                    Pe_th[t] = std::max(rho_th[t], rho_floor) / PhysConst::q_e
+                             * PhysConst::kb * Te_th[t];
+                }
+                amrex::Real Pe_m[NM]{};
+                forward_az_ft(az_tab, Pe_th, Pe_m);
+                for (int c = 0; c < ncomps; ++c) { Pe_arr(i, j, k, c) = Pe_m[c]; }
+            });
+            continue;
+        }
+#endif
         amrex::ParallelFor(tbox, [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
             amrex::Real const rho_val = std::max(rho_arr(i,j,k), rho_floor);

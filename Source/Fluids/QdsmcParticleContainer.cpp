@@ -9,6 +9,7 @@
 
 #include "QdsmcParticleContainer.H"
 
+#include "FieldSolver/FiniteDifferenceSolver/HybridPICModel/HybridPICAzimuthalFT.H"
 #include "Particles/Deposition/ChargeDeposition.H"
 #include "Particles/Pusher/GetAndSetPosition.H"
 #include "Utils/TextMsg.H"
@@ -91,6 +92,29 @@ namespace
 #endif
         return vol;
     }
+
+#if defined(WARPX_DIM_RZ)
+    /** Index of the azimuthal sample theta_t = 2 pi t / n_theta at which a
+     *  multimode marker's home lies. */
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    int qdsmc_theta_index (amrex::Real theta_home, int n_theta)
+    {
+        auto const t = static_cast<int>(std::lround(
+            theta_home * n_theta / (2.0_rt * MathConst::pi)));
+        return ((t % n_theta) + n_theta) % n_theta;
+    }
+#endif
+}
+
+
+int QdsmcParticleContainer::NumThetaMarkers ()
+{
+#if defined(WARPX_DIM_RZ)
+    if (WarpX::n_rz_azimuthal_modes > 1) {
+        return HybridPICAzimuthalNTheta(WarpX::n_rz_azimuthal_modes);
+    }
+#endif
+    return 1;
 }
 
 
@@ -128,6 +152,9 @@ void QdsmcParticleContainer::InitParticles (int lev)
 
     amrex::LayoutData<amrex::Real>* cost = WarpX::getCosts(lev);
 
+    // Markers per node: one per azimuthal sample in multimode RZ, else one.
+    int const n_mark = NumThetaMarkers();
+
     amrex::MFItInfo info;
     if (do_tiling && amrex::Gpu::notInLaunchRegion()) {
         info.EnableTiling(tile_size);
@@ -157,7 +184,7 @@ void QdsmcParticleContainer::InitParticles (int lev)
 
         // Use exclusive scan to assign per-node offsets so the per-node writes
         // are race-free in parallel.
-        amrex::Gpu::DeviceVector<amrex::Long> counts(tile_box.numPts(), 1);
+        amrex::Gpu::DeviceVector<amrex::Long> counts(tile_box.numPts(), n_mark);
         amrex::Gpu::DeviceVector<amrex::Long> offset(tile_box.numPts());
         amrex::Long const max_new_particles = amrex::Scan::ExclusiveSum(
             counts.size(), counts.data(), offset.data());
@@ -204,59 +231,69 @@ void QdsmcParticleContainer::InitParticles (int lev)
         {
             amrex::ignore_unused(j, k);  // unused below AMREX_SPACEDIM
             amrex::IntVect const iv(AMREX_D_DECL(i, j, k));
-            long const ip = poffset[tile_box.index(iv)];
+            long const ip0 = poffset[tile_box.index(iv)];
 
-            pa_idcpu[ip] = amrex::SetParticleIDandCPU(pid + ip, cpuid);
+            for (int t = 0; t < n_mark; ++t) {
+                long const ip = ip0 + t;
+                pa_idcpu[ip] = amrex::SetParticleIDandCPU(pid + ip, cpuid);
 
-            // Compute the node position in physical units. The field
-            // dimension determines which axis indices are physically meaningful;
-            // missing axes are set to 0 on the particle's home record.
-            auto const node_pos = [=] (int d, int ii) {
-                return amrex::min(plo[d] + ii * dx_arr[d], hi_bnd[d]);
-            };
-#if defined(WARPX_DIM_3D)
-            amrex::Real const x_pos = node_pos(0, iv[0]);
-            amrex::Real const y_pos = node_pos(1, iv[1]);
-            amrex::Real const z_pos = node_pos(2, iv[2]);
-            pa[QdsmcPIdx::x][ip] = x_pos;
-            pa[QdsmcPIdx::y][ip] = y_pos;
-            pa[QdsmcPIdx::z][ip] = z_pos;
-#elif defined(WARPX_DIM_XZ) || defined(WARPX_DIM_RZ)
-            // In 2D Cartesian and RZ the second in-plane coord is z; the y
-            // axis is the unused out-of-plane direction.
-            amrex::Real const x_pos = node_pos(0, iv[0]);
-            auto const y_pos = amrex::Real(0);
-            amrex::Real const z_pos = node_pos(1, iv[1]);
-            pa[QdsmcPIdx::x][ip] = x_pos;
-            pa[QdsmcPIdx::z][ip] = z_pos;
-#elif defined(WARPX_DIM_1D_Z)
-            auto const x_pos = amrex::Real(0);
-            auto const y_pos = amrex::Real(0);
-            amrex::Real const z_pos = node_pos(0, iv[0]);
-            pa[QdsmcPIdx::z][ip] = z_pos;
-#else
-            // WARPX_DIM_RCYLINDER / WARPX_DIM_RSPHERE: 1D radial; the single
-            // AMReX-tracked position slot is x (= r). QDSMC is not validated
-            // in these geometries (no radial volume weighting yet) and
-            // HybridPICModel::ReadParameters refuses to enable the energy
-            // equation there -- this branch only needs to compile and be sane.
-            amrex::Real const x_pos = node_pos(0, iv[0]);
-            auto const y_pos = amrex::Real(0);
-            auto const z_pos = amrex::Real(0);
-            pa[QdsmcPIdx::x][ip] = x_pos;
-#endif
+                // Compute the node position in physical units. The field
+                // dimension determines which axis indices are physically meaningful;
+                // missing axes are set to 0 on the particle's home record.
+                auto const node_pos = [=] (int d, int ii) {
+                    return amrex::min(plo[d] + ii * dx_arr[d], hi_bnd[d]);
+                };
+    #if defined(WARPX_DIM_3D)
+                amrex::Real const x_pos = node_pos(0, iv[0]);
+                amrex::Real const y_pos = node_pos(1, iv[1]);
+                amrex::Real const z_pos = node_pos(2, iv[2]);
+                pa[QdsmcPIdx::x][ip] = x_pos;
+                pa[QdsmcPIdx::y][ip] = y_pos;
+                pa[QdsmcPIdx::z][ip] = z_pos;
+    #elif defined(WARPX_DIM_XZ) || defined(WARPX_DIM_RZ)
+                // In 2D Cartesian and RZ the second in-plane coord is z; the y
+                // axis is the unused out-of-plane direction.
+                amrex::Real const x_pos = node_pos(0, iv[0]);
+                auto const y_pos = amrex::Real(0);
+                amrex::Real const z_pos = node_pos(1, iv[1]);
+                pa[QdsmcPIdx::x][ip] = x_pos;
+                pa[QdsmcPIdx::z][ip] = z_pos;
+    #elif defined(WARPX_DIM_1D_Z)
+                auto const x_pos = amrex::Real(0);
+                auto const y_pos = amrex::Real(0);
+                amrex::Real const z_pos = node_pos(0, iv[0]);
+                pa[QdsmcPIdx::z][ip] = z_pos;
+    #else
+                // WARPX_DIM_RCYLINDER / WARPX_DIM_RSPHERE: 1D radial; the single
+                // AMReX-tracked position slot is x (= r). QDSMC is not validated
+                // in these geometries (no radial volume weighting yet) and
+                // HybridPICModel::ReadParameters refuses to enable the energy
+                // equation there -- this branch only needs to compile and be sane.
+                amrex::Real const x_pos = node_pos(0, iv[0]);
+                auto const y_pos = amrex::Real(0);
+                auto const z_pos = amrex::Real(0);
+                pa[QdsmcPIdx::x][ip] = x_pos;
+    #endif
 
-            // Home position is always stored as a 3D vector.
-            pa[QdsmcPIdx::x_node][ip] = x_pos;
-            pa[QdsmcPIdx::y_node][ip] = y_pos;
-            pa[QdsmcPIdx::z_node][ip] = z_pos;
+                // Home position is always stored as a 3D vector.
+                pa[QdsmcPIdx::x_node][ip] = x_pos;
+                pa[QdsmcPIdx::y_node][ip] = y_pos;
+                pa[QdsmcPIdx::z_node][ip] = z_pos;
 
-            // Velocity, entropy and weight are populated each step by SetV/SetK.
-            pa[QdsmcPIdx::vx][ip] = amrex::Real(0);
-            pa[QdsmcPIdx::vy][ip] = amrex::Real(0);
-            pa[QdsmcPIdx::vz][ip] = amrex::Real(0);
-            pa[QdsmcPIdx::entropy][ip] = amrex::Real(0);
-            pa[QdsmcPIdx::np_real][ip] = amrex::Real(0);
+                // Velocity, entropy and weight are populated each step by SetV/SetK.
+                pa[QdsmcPIdx::vx][ip] = amrex::Real(0);
+                pa[QdsmcPIdx::vy][ip] = amrex::Real(0);
+                pa[QdsmcPIdx::vz][ip] = amrex::Real(0);
+                pa[QdsmcPIdx::entropy][ip] = amrex::Real(0);
+                pa[QdsmcPIdx::np_real][ip] = amrex::Real(0);
+    #if defined(WARPX_DIM_RZ)
+                // Azimuthal sample t of the multimode solver (0 with one mode).
+                amrex::Real const theta_t =
+                    (2.0_rt * MathConst::pi * t) / static_cast<amrex::Real>(n_mark);
+                pa[QdsmcPIdx::theta][ip] = theta_t;
+                pa[QdsmcPIdx::theta_node][ip] = theta_t;
+    #endif
+            }
         });
 
         amrex::Gpu::synchronize();
@@ -281,6 +318,7 @@ QdsmcParticleContainer::SetV (int lev,
     ABLASTR_PROFILE("QdsmcParticleContainer::SetV()");
 
     auto & warpx = WarpX::GetInstance();
+    [[maybe_unused]] int const n_mark = NumThetaMarkers();
     auto const plo = warpx.Geom(lev).ProbLoArray();
     auto const dxi = warpx.Geom(lev).InvCellSizeArray();
 
@@ -305,6 +343,29 @@ QdsmcParticleContainer::SetV (int lev,
         auto const ux_arr = Ux.const_array(pti);
         auto const uy_arr = Uy.const_array(pti);
         auto const uz_arr = Uz.const_array(pti);
+
+#if defined(WARPX_DIM_RZ)
+        if (n_mark > 1) {
+            // Multimode: read the cylindrical V_e at the marker's home node and
+            // azimuthal sample, and rotate it to Cartesian at that angle.
+            amrex::ParticleReal const* const AMREX_RESTRICT theta_node =
+                attribs[QdsmcPIdx::theta_node].dataPtr();
+            amrex::ParallelFor(np, [=] AMREX_GPU_DEVICE (long ip)
+            {
+                int const i = static_cast<int>(std::lround((x_node[ip] - plo[0]) * dxi[0]));
+                int const j = static_cast<int>(std::lround((z_node[ip] - plo[1]) * dxi[1]));
+                int const t = qdsmc_theta_index(theta_node[ip], n_mark);
+                amrex::Real const vr = ux_arr(i, j, 0, t);
+                amrex::Real const vt = uy_arr(i, j, 0, t);
+                amrex::Real const c = std::cos(theta_node[ip]);
+                amrex::Real const sn = std::sin(theta_node[ip]);
+                vx[ip] = vr * c - vt * sn;
+                vy[ip] = vr * sn + vt * c;
+                vz[ip] = uz_arr(i, j, 0, t);
+            });
+            continue;
+        }
+#endif
 
         amrex::ParallelFor(np, [=] AMREX_GPU_DEVICE (long ip)
         {
@@ -331,6 +392,8 @@ QdsmcParticleContainer::SetK (int lev,
     ABLASTR_PROFILE("QdsmcParticleContainer::SetK()");
 
     auto & warpx = WarpX::GetInstance();
+    [[maybe_unused]] int const n_mark = NumThetaMarkers();
+    [[maybe_unused]] int const nmodes = WarpX::n_rz_azimuthal_modes;
     auto const plo = warpx.Geom(lev).ProbLoArray();
     auto const phi = warpx.Geom(lev).ProbHiArray();
     auto const dxi = warpx.Geom(lev).InvCellSizeArray();
@@ -358,6 +421,33 @@ QdsmcParticleContainer::SetK (int lev,
 
         auto const K_arr   = Kfield.const_array(pti);
         auto const rho_arr = rhofield.const_array(pti);
+
+#if defined(WARPX_DIM_RZ)
+        if (n_mark > 1) {
+            // Multimode: K_e holds azimuthal samples and rho holds modes. Each
+            // marker carries the electron count of 1/n_mark of its node's
+            // annulus at its own angle.
+            amrex::ParticleReal const* const AMREX_RESTRICT theta_node =
+                attribs[QdsmcPIdx::theta_node].dataPtr();
+            amrex::ParallelFor(np, [=] AMREX_GPU_DEVICE (long ip)
+            {
+                int const i = static_cast<int>(std::lround((x_node[ip] - plo[0]) * dxi[0]));
+                int const j = static_cast<int>(std::lround((z_node[ip] - plo[1]) * dxi[1]));
+                int const t = qdsmc_theta_index(theta_node[ip], n_mark);
+                amrex::Real rho_t = rho_arr(i, j, 0, 0);
+                for (int m = 1; m < nmodes; ++m) {
+                    rho_t += rho_arr(i, j, 0, 2*m - 1) * std::cos(m * theta_node[ip])
+                           + rho_arr(i, j, 0, 2*m    ) * std::sin(m * theta_node[ip]);
+                }
+                np_real[ip] = rho_t / PhysConst::q_e
+                    * qdsmc_node_volume(x_node[ip], y_node[ip], z_node[ip],
+                                        plo, phi, is_periodic, dx)
+                    / static_cast<amrex::Real>(n_mark);
+                entropy[ip] = K_arr(i, j, 0, t) * np_real[ip];
+            });
+            continue;
+        }
+#endif
 
         amrex::ParallelFor(np, [=] AMREX_GPU_DEVICE (long ip)
         {
@@ -407,11 +497,43 @@ QdsmcParticleContainer::PushX (int lev, amrex::Real dt)
         hi_bnd[d] = phi[d] - 1.e-6_rt * dx_arr[d];
         is_periodic[d] = geom.isPeriodic(d);
     }
+    [[maybe_unused]] int const n_mark = NumThetaMarkers();
 
     for (iterator pti(*this, lev); pti.isValid(); ++pti)
     {
         long const np = pti.numParticles();
         auto & attribs = pti.GetStructOfArrays().GetRealData();
+
+#if defined(WARPX_DIM_RZ)
+        if (n_mark > 1) {
+            // Multimode: push in Cartesian coordinates from the home point
+            // (r_home, theta_home), so the marker moves in theta with the
+            // azimuthal electron flow (and straight through the axis), then
+            // return to (r, theta). Only r and z are clamped.
+            amrex::ParticleReal const* const AMREX_RESTRICT r_home = attribs[QdsmcPIdx::x_node].dataPtr();
+            amrex::ParticleReal const* const AMREX_RESTRICT z_home = attribs[QdsmcPIdx::z_node].dataPtr();
+            amrex::ParticleReal const* const AMREX_RESTRICT t_home = attribs[QdsmcPIdx::theta_node].dataPtr();
+            amrex::ParticleReal const* const AMREX_RESTRICT vx = attribs[QdsmcPIdx::vx].dataPtr();
+            amrex::ParticleReal const* const AMREX_RESTRICT vy = attribs[QdsmcPIdx::vy].dataPtr();
+            amrex::ParticleReal const* const AMREX_RESTRICT vz = attribs[QdsmcPIdx::vz].dataPtr();
+            amrex::ParticleReal const* const AMREX_RESTRICT np_real = attribs[QdsmcPIdx::np_real].dataPtr();
+            amrex::ParticleReal* const AMREX_RESTRICT pa_r = attribs[QdsmcPIdx::x].dataPtr();
+            amrex::ParticleReal* const AMREX_RESTRICT pa_z = attribs[QdsmcPIdx::z].dataPtr();
+            amrex::ParticleReal* const AMREX_RESTRICT pa_t = attribs[QdsmcPIdx::theta].dataPtr();
+            amrex::ParallelFor(np, [=] AMREX_GPU_DEVICE (long ip)
+            {
+                if (np_real[ip] <= amrex::Real(0)) { return; }
+                amrex::Real const xc = r_home[ip] * std::cos(t_home[ip]) + vx[ip] * dt;
+                amrex::Real const yc = r_home[ip] * std::sin(t_home[ip]) + vy[ip] * dt;
+                amrex::Real const r = std::sqrt(xc*xc + yc*yc);
+                pa_t[ip] = (r > amrex::Real(0)) ? std::atan2(yc, xc) : t_home[ip];
+                pa_r[ip] = amrex::min(r, hi_bnd[0]);
+                amrex::Real const znew = z_home[ip] + vz[ip] * dt;
+                pa_z[ip] = is_periodic[1] ? znew : amrex::Clamp(znew, lo_bnd[1], hi_bnd[1]);
+            });
+            continue;
+        }
+#endif
 
         // Home and velocity components are only needed for the axes with an
         // AMReX-tracked position slot (x everywhere but 1D_Z, y only in 3D).
@@ -536,6 +658,12 @@ QdsmcParticleContainer::ResetParticles (int lev)
 #endif
         amrex::ParticleReal* const AMREX_RESTRICT pa_z =
             attribs[QdsmcPIdx::z].dataPtr();
+#if defined(WARPX_DIM_RZ)
+        amrex::ParticleReal* const AMREX_RESTRICT pa_theta =
+            attribs[QdsmcPIdx::theta].dataPtr();
+        amrex::ParticleReal const* const AMREX_RESTRICT theta_node =
+            attribs[QdsmcPIdx::theta_node].dataPtr();
+#endif
 
         amrex::ParallelFor(np, [=] AMREX_GPU_DEVICE (long ip)
         {
@@ -552,6 +680,9 @@ QdsmcParticleContainer::ResetParticles (int lev)
             vz[ip] = 0;
             entropy[ip] = 0;
             np_real[ip] = 0;
+#if defined(WARPX_DIM_RZ)
+            pa_theta[ip] = theta_node[ip];
+#endif
         });
     }
 
@@ -570,11 +701,56 @@ QdsmcParticleContainer::DepositScalar (int lev, int const attr,
     amrex::XDim3 const dinv = WarpX::InvCellSize(lev);
 
     field.setVal(0);
+    [[maybe_unused]] int const n_mark = NumThetaMarkers();
+    [[maybe_unused]] auto const plo = warpx.Geom(lev).ProbLoArray();
+    [[maybe_unused]] auto const dxi = warpx.Geom(lev).InvCellSizeArray();
 
     for (iterator pti(*this, lev); pti.isValid(); ++pti)
     {
         long const np = pti.numParticles();
         auto & attribs = pti.GetStructOfArrays().GetRealData();
+
+#if defined(WARPX_DIM_RZ)
+        if (n_mark > 1) {
+            // Multimode: linear weights in r, z and theta onto the n_mark
+            // azimuthal samples (field component t holds theta_t). All weights
+            // are non-negative, so the recovered K_e = (sum K N)/(sum N) stays
+            // a convex average of the carried values.
+            amrex::ParticleReal const* const AMREX_RESTRICT pr = attribs[QdsmcPIdx::x].dataPtr();
+            amrex::ParticleReal const* const AMREX_RESTRICT pz = attribs[QdsmcPIdx::z].dataPtr();
+            amrex::ParticleReal const* const AMREX_RESTRICT pt = attribs[QdsmcPIdx::theta].dataPtr();
+            amrex::ParticleReal const* const AMREX_RESTRICT pw = attribs[attr].dataPtr();
+            amrex::Array4<amrex::Real> const& f = field.array(pti);
+            amrex::Real const dtheta_inv = n_mark / (2.0_rt * MathConst::pi);
+            amrex::ParallelFor(np, [=] AMREX_GPU_DEVICE (long ip)
+            {
+                amrex::Real const q = scale * pw[ip];
+                if (q == amrex::Real(0)) { return; }
+                amrex::Real const xr = (pr[ip] - plo[0]) * dxi[0];
+                amrex::Real const xz = (pz[ip] - plo[1]) * dxi[1];
+                int const i0 = static_cast<int>(std::floor(xr));
+                int const j0 = static_cast<int>(std::floor(xz));
+                amrex::Real const fr = xr - i0;
+                amrex::Real const fz = xz - j0;
+                amrex::Real st = pt[ip] * dtheta_inv;
+                st -= n_mark * std::floor(st / n_mark);
+                int t0 = static_cast<int>(std::floor(st));
+                amrex::Real const ft = st - t0;
+                t0 = t0 % n_mark;
+                int const t1 = (t0 + 1) % n_mark;
+                amrex::Real const wr[2] = {1.0_rt - fr, fr};
+                amrex::Real const wz[2] = {1.0_rt - fz, fz};
+                for (int b = 0; b < 2; ++b) {
+                    for (int a = 0; a < 2; ++a) {
+                        amrex::Real const w = q * wr[a] * wz[b];
+                        amrex::Gpu::Atomic::AddNoRet(&f(i0 + a, j0 + b, 0, t0), w * (1.0_rt - ft));
+                        amrex::Gpu::Atomic::AddNoRet(&f(i0 + a, j0 + b, 0, t1), w * ft);
+                    }
+                }
+            });
+            continue;
+        }
+#endif
 
         // Assemble the position functor by hand: its constructor indexes the
         // SoA with the physical-particle PIdx layout, which does not match
