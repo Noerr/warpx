@@ -1598,6 +1598,8 @@ void HybridPICModel::QDSMCEntropyBounds (int const lev, amrex::MultiFab& K_bound
         amrex::Array4<amrex::Real> const & Kb = K_bounds.array(mfi);
         amrex::Box box = mfi.tilebox();
         box.grow(K_bounds.nGrowVect());
+        amrex::Dim3 const Klo = amrex::lbound(K);
+        amrex::Dim3 const Khi = amrex::ubound(K);
         amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
             amrex::Real kmin = std::numeric_limits<amrex::Real>::max();
@@ -1605,8 +1607,8 @@ void HybridPICModel::QDSMCEntropyBounds (int const lev, amrex::MultiFab& K_bound
             for (int b = -1; b <= 1; ++b) {
                 for (int a = -1; a <= 1; ++a) {
                     // stay inside the loaded (ghost-grown) region of K
-                    if (i + a < K.begin.x || i + a >= K.end.x ||
-                        j + b < K.begin.y || j + b >= K.end.y) { continue; }
+                    if (i + a < Klo.x || i + a > Khi.x ||
+                        j + b < Klo.y || j + b > Khi.y) { continue; }
                     for (int t = 0; t < n_theta; ++t) {
                         amrex::Real const v = K(i + a, j + b, k, t);
                         kmin = amrex::min(kmin, v);
