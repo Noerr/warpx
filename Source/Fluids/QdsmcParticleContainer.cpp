@@ -712,16 +712,27 @@ QdsmcParticleContainer::DepositScalar (int lev, int const attr,
 
 #if defined(WARPX_DIM_RZ)
         if (n_mark > 1) {
-            // Multimode: linear weights in r, z and theta onto the n_mark
-            // azimuthal samples (field component t holds theta_t). All weights
-            // are non-negative, so the recovered K_e = (sum K N)/(sum N) stays
-            // a convex average of the carried values.
+            // Multimode: linear weights in r and z, and trigonometric
+            // interpolation weights in theta onto the n_mark azimuthal samples
+            // (field component t holds theta_t):
+            //   D(phi) = (1/n) [1 + 2 sum_{0<m<n/2} cos(m phi) + cos(n phi/2) (n even)],
+            // phi = theta_p - theta_t. D is 1 at the marker's own sample and 0
+            // at the others, so a marker at rest deposits exactly where it was
+            // loaded, and every azimuthal harmonic below n/2 (all stored modes)
+            // is shifted exactly by the marker's angular motion. Linear weights
+            // in theta would instead slow and damp an m = 1 pattern at a rate
+            // ~ Omega (1 - cos dtheta)/dtheta independent of dt. D has side
+            // lobes of order the fractional angular step, so the deposited
+            // weight is no longer strictly non-negative; QDSMCUpdateTe keeps
+            // the previous T_e where it is not positive.
             amrex::ParticleReal const* const AMREX_RESTRICT pr = attribs[QdsmcPIdx::x].dataPtr();
             amrex::ParticleReal const* const AMREX_RESTRICT pz = attribs[QdsmcPIdx::z].dataPtr();
             amrex::ParticleReal const* const AMREX_RESTRICT pt = attribs[QdsmcPIdx::theta].dataPtr();
             amrex::ParticleReal const* const AMREX_RESTRICT pw = attribs[attr].dataPtr();
             amrex::Array4<amrex::Real> const& f = field.array(pti);
-            amrex::Real const dtheta_inv = n_mark / (2.0_rt * MathConst::pi);
+            amrex::Real const dtheta = 2.0_rt * MathConst::pi / n_mark;
+            int const m_max = (n_mark - 1) / 2;          // harmonics with weight 2
+            bool const n_even = (n_mark % 2 == 0);       // plus the Nyquist term
             amrex::ParallelFor(np, [=] AMREX_GPU_DEVICE (long ip)
             {
                 amrex::Real const q = scale * pw[ip];
@@ -732,19 +743,19 @@ QdsmcParticleContainer::DepositScalar (int lev, int const attr,
                 int const j0 = static_cast<int>(std::floor(xz));
                 amrex::Real const fr = xr - i0;
                 amrex::Real const fz = xz - j0;
-                amrex::Real st = pt[ip] * dtheta_inv;
-                st -= n_mark * std::floor(st / n_mark);
-                int t0 = static_cast<int>(std::floor(st));
-                amrex::Real const ft = st - t0;
-                t0 = t0 % n_mark;
-                int const t1 = (t0 + 1) % n_mark;
                 amrex::Real const wr[2] = {1.0_rt - fr, fr};
                 amrex::Real const wz[2] = {1.0_rt - fz, fz};
-                for (int b = 0; b < 2; ++b) {
-                    for (int a = 0; a < 2; ++a) {
-                        amrex::Real const w = q * wr[a] * wz[b];
-                        amrex::Gpu::Atomic::AddNoRet(&f(i0 + a, j0 + b, 0, t0), w * (1.0_rt - ft));
-                        amrex::Gpu::Atomic::AddNoRet(&f(i0 + a, j0 + b, 0, t1), w * ft);
+                for (int t = 0; t < n_mark; ++t) {
+                    amrex::Real const phi = pt[ip] - t * dtheta;
+                    amrex::Real D = 1.0_rt;
+                    for (int m = 1; m <= m_max; ++m) { D += 2.0_rt * std::cos(m * phi); }
+                    if (n_even) { D += std::cos(0.5_rt * n_mark * phi); }
+                    D /= n_mark;
+                    for (int b = 0; b < 2; ++b) {
+                        for (int a = 0; a < 2; ++a) {
+                            amrex::Gpu::Atomic::AddNoRet(&f(i0 + a, j0 + b, 0, t),
+                                                         q * wr[a] * wz[b] * D);
+                        }
                     }
                 }
             });

@@ -55,8 +55,9 @@
  * annulus. The QDSMC grid fields then hold n_theta azimuthal samples per node
  * (not modes): the velocity components are the cylindrical (r, theta, z)
  * components at theta_t. Markers are pushed in Cartesian coordinates, so they
- * move in theta as well, and are scattered with linear weights in (r, z,
- * theta) onto the samples; K_e is still a convex average of the old values.
+ * move in theta as well, and are scattered with linear weights in (r, z) and
+ * trigonometric-interpolation weights in theta onto the samples, which shift
+ * every stored azimuthal mode exactly.
  */
 struct QdsmcPIdx
 {

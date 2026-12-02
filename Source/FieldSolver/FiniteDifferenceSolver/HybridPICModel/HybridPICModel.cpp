@@ -1647,7 +1647,9 @@ void HybridPICModel::QDSMCUpdateTe (int const lev) const
                 if (on_axis) { apply_axis_bc_scalar(nmodes, rho_m); }
                 inverse_az_ft(az_tab, Te_m, Te_th);
                 inverse_az_ft(az_tab, rho_m, rho_th);
-                // Samples that received no weight keep their previous T_e.
+                // Samples that received no weight keep their previous T_e, as do
+                // those where the theta-interpolated deposit (which has small
+                // side lobes) leaves a non-positive weight or entropy.
                 bool updated = false;
                 if (on_axis) {
                     amrex::Real K_sum = 0._rt, w_sum = 0._rt;
@@ -1655,7 +1657,7 @@ void HybridPICModel::QDSMCUpdateTe (int const lev) const
                         K_sum += Ke_arr(i, j, k, t);
                         w_sum += weights_arr(i, j, k, t);
                     }
-                    if (w_sum > 0._rt) {
+                    if (w_sum > 0._rt && K_sum > 0._rt) {
                         amrex::Real const ne = amrex::max(rho_th[0] / PhysConst::q_e, n_floor);
                         amrex::Real const Te_ax =
                             K_sum / std::pow(ne, 1.0_rt - gamma) / w_sum / kb_over_qe;
@@ -1665,7 +1667,7 @@ void HybridPICModel::QDSMCUpdateTe (int const lev) const
                 } else {
                     for (int t = 0; t < n_theta; ++t) {
                         amrex::Real const w = weights_arr(i, j, k, t);
-                        if (w <= 0._rt) { continue; }
+                        if (w <= 0._rt || Ke_arr(i, j, k, t) <= 0._rt) { continue; }
                         amrex::Real const ne = amrex::max(rho_th[t] / PhysConst::q_e, n_floor);
                         Te_th[t] = Ke_arr(i, j, k, t) / std::pow(ne, 1.0_rt - gamma) / w / kb_over_qe;
                         updated = true;
