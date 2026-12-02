@@ -292,7 +292,16 @@ public:
      *
      *        Writes hybrid_electron_temperature_fp.
      */
-    void QDSMCUpdateTe (int lev) const;
+    void QDSMCUpdateTe (int lev, amrex::MultiFab const* K_bounds = nullptr) const;
+
+    /**
+     * \brief Multimode RZ: the [min, max] of the loaded entropy K_e over the
+     *        neighbouring rings (r and z nodes +-1, all azimuthal samples),
+     *        components 0 and 1 of \c K_bounds. QDSMCUpdateTe clips the
+     *        recovered K_e to them: the theta-interpolated deposit has side
+     *        lobes and, unlike the linear one, is not a convex average.
+     */
+    void QDSMCEntropyBounds (int lev, amrex::MultiFab& K_bounds) const;
 
     /**
      * \brief Resistive electron-heating source (see Phys. Plasmas 31, 012902 (2024), Eq. 12).

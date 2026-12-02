@@ -26,6 +26,7 @@
 
 #include <AMReX_Random.H>
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -1580,7 +1581,47 @@ void HybridPICModel::QDSMCInitializeKe (int const lev) const
 }
 
 
-void HybridPICModel::QDSMCUpdateTe (int const lev) const
+void HybridPICModel::QDSMCEntropyBounds (int const lev, amrex::MultiFab& K_bounds) const
+{
+    ABLASTR_PROFILE("HybridPICModel::QDSMCEntropyBounds()");
+
+    auto & warpx = WarpX::GetInstance();
+    amrex::MultiFab const & Ke = *warpx.m_fields.get(FieldType::hybrid_entropy_fp, lev);
+    int const n_theta = Ke.nComp();
+
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(K_bounds, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        amrex::Array4<amrex::Real const> const & K = Ke.const_array(mfi);
+        amrex::Array4<amrex::Real> const & Kb = K_bounds.array(mfi);
+        amrex::Box box = mfi.tilebox();
+        box.grow(K_bounds.nGrowVect());
+        amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+        {
+            amrex::Real kmin = std::numeric_limits<amrex::Real>::max();
+            amrex::Real kmax = std::numeric_limits<amrex::Real>::lowest();
+            for (int b = -1; b <= 1; ++b) {
+                for (int a = -1; a <= 1; ++a) {
+                    // stay inside the loaded (ghost-grown) region of K
+                    if (i + a < K.begin.x || i + a >= K.end.x ||
+                        j + b < K.begin.y || j + b >= K.end.y) { continue; }
+                    for (int t = 0; t < n_theta; ++t) {
+                        amrex::Real const v = K(i + a, j + b, k, t);
+                        kmin = amrex::min(kmin, v);
+                        kmax = amrex::max(kmax, v);
+                    }
+                }
+            }
+            Kb(i, j, k, 0) = kmin;
+            Kb(i, j, k, 1) = kmax;
+        });
+    }
+}
+
+
+void HybridPICModel::QDSMCUpdateTe (int const lev, amrex::MultiFab const* K_bounds) const
 {
     ABLASTR_PROFILE("HybridPICModel::QDSMCUpdateTe()");
 
@@ -1633,11 +1674,20 @@ void HybridPICModel::QDSMCUpdateTe (int const lev) const
 
 #ifdef WARPX_DIM_RZ
         if (nmodes > 1) {
+            bool const clip = (K_bounds != nullptr);
+            amrex::Array4<amrex::Real const> Kb_arr;
+            if (clip) { Kb_arr = K_bounds->const_array(mfi); }
             amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
                 constexpr int NM = 2*MAX_PSEUDO_SPECTRAL_NMODES;
                 constexpr int NT = MAX_PSEUDO_SPECTRAL_NTHETA;
                 int const n_theta = az_tab.n_theta;
+                // Limiter: the recovered K_e stays within the loaded K_e of the
+                // neighbouring rings (nodes outside the bounds' box: no clip).
+                bool const do_clip = clip && Kb_arr.contains(i, j, k);
+                amrex::Real const K_lo = do_clip ? Kb_arr(i, j, k, 0) : 0._rt;
+                amrex::Real const K_hi = do_clip ? Kb_arr(i, j, k, 1)
+                                                 : std::numeric_limits<amrex::Real>::max();
                 amrex::Real Te_m[NM]{}, rho_m[NM]{}, Te_th[NT]{}, rho_th[NT]{};
                 for (int c = 0; c < ncomps; ++c) {
                     Te_m[c]  = Te_arr(i, j, k, c);
@@ -1659,8 +1709,9 @@ void HybridPICModel::QDSMCUpdateTe (int const lev) const
                     }
                     if (w_sum > 0._rt && K_sum > 0._rt) {
                         amrex::Real const ne = amrex::max(rho_th[0] / PhysConst::q_e, n_floor);
+                        amrex::Real const K_ax = amrex::Clamp(K_sum / w_sum, K_lo, K_hi);
                         amrex::Real const Te_ax =
-                            K_sum / std::pow(ne, 1.0_rt - gamma) / w_sum / kb_over_qe;
+                            K_ax / std::pow(ne, 1.0_rt - gamma) / kb_over_qe;
                         for (int t = 0; t < n_theta; ++t) { Te_th[t] = Te_ax; }
                         updated = true;
                     }
@@ -1669,7 +1720,8 @@ void HybridPICModel::QDSMCUpdateTe (int const lev) const
                         amrex::Real const w = weights_arr(i, j, k, t);
                         if (w <= 0._rt || Ke_arr(i, j, k, t) <= 0._rt) { continue; }
                         amrex::Real const ne = amrex::max(rho_th[t] / PhysConst::q_e, n_floor);
-                        Te_th[t] = Ke_arr(i, j, k, t) / std::pow(ne, 1.0_rt - gamma) / w / kb_over_qe;
+                        amrex::Real const K_t = amrex::Clamp(Ke_arr(i, j, k, t) / w, K_lo, K_hi);
+                        Te_th[t] = K_t / std::pow(ne, 1.0_rt - gamma) / kb_over_qe;
                         updated = true;
                     }
                 }
@@ -2488,6 +2540,17 @@ void HybridPICModel::AdvanceElectronEnergyQDSMC (amrex::Real const dt) const
         QDSMCInitializeUe(lev);
         QDSMCInitializeKe(lev);
 
+        // Multimode: bounds of the loaded K_e for the limiter in QDSMCUpdateTe
+        // (one node narrower than K_e, whose ghosts it reads).
+        std::unique_ptr<amrex::MultiFab> K_bounds;
+        if (QdsmcParticleContainer::NumThetaMarkers() > 1) {
+            amrex::MultiFab const & Ke0 = *warpx.m_fields.get(FieldType::hybrid_entropy_fp, lev);
+            amrex::IntVect const ng = amrex::max(Ke0.nGrowVect() - 1, amrex::IntVect(0));
+            K_bounds = std::make_unique<amrex::MultiFab>(
+                Ke0.boxArray(), Ke0.DistributionMap(), 2, ng);
+            QDSMCEntropyBounds(lev, *K_bounds);
+        }
+
         using ablastr::fields::Direction;
         amrex::MultiFab const & Vex = *warpx.m_fields.get(FieldType::hybrid_electron_velocity_fp, Direction{0}, lev);
         amrex::MultiFab const & Vey = *warpx.m_fields.get(FieldType::hybrid_electron_velocity_fp, Direction{1}, lev);
@@ -2513,7 +2576,7 @@ void HybridPICModel::AdvanceElectronEnergyQDSMC (amrex::Real const dt) const
 
         // Step 5: recover T_e^{n+1} from (deposited K*N) / (deposited N) and
         // the updated n_e (from rho_fp = rho^{n+1}).
-        QDSMCUpdateTe(lev);
+        QDSMCUpdateTe(lev, K_bounds.get());
 
         // Step 6: Joule-heating source on T_e (Phys. Plasmas 31, 012902 (2024), Eq. 12), per-cell from
         // rho_fp(_s), the plasma current, and the Ohm's-law eta parser. With the
