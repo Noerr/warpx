@@ -383,6 +383,16 @@ public:
     void QDSMCFillElectronPressureFromTe (int lev, amrex::MultiFab const& rho) const;
 
     /**
+     * \brief Seed the electron temperature from Te_init_function(x,y,z) (eV),
+     *        on the valid and ghost nodes of hybrid_electron_temperature_fp.
+     *        Used at the start of a run with the electron energy equation in
+     *        place of the polytropic closure; the density still comes from the
+     *        deposited ions. In multimode RZ the function is sampled in theta
+     *        and transformed to modes.
+     */
+    void QDSMCSeedElectronTemperature (int lev) const;
+
+    /**
      * \brief Top-level orchestrator for the QDSMC electron-energy step.
      *
      * Performs the full entropy transport over one PIC step (see Phys. Plasmas 31, 012902 (2024)):
@@ -546,6 +556,14 @@ public:
     std::string m_nu_ei_expression = "0.0";
     std::unique_ptr<amrex::Parser> m_nu_ei_parser;
     amrex::ParserExecutor<4> m_nu_ei;
+
+    /** Initial electron temperature Te_init_function(x,y,z) [eV] for the
+     * electron energy equation. When set, it replaces the polytropic closure
+     * T_e = T_e0 (n/n0)^(gamma-1) as the initial condition. */
+    bool m_has_Te_init = false;
+    std::string m_Te_init_expression;
+    std::unique_ptr<amrex::Parser> m_Te_init_parser;
+    amrex::ParserExecutor<3> m_Te_init;
 
     /** Plasma density floor - if n < n_floor it will be set to n_floor */
     amrex::Real m_n_floor = 1.0;

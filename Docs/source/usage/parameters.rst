@@ -4223,6 +4223,19 @@ Maxwell solver: kinetic-fluid hybrid
     electron pressure with the electron energy equation, solved with the QDSMC scheme
     (see the :ref:`theory section <theory-hybrid-model-electron-energy-eq>`), instead of evaluating the polytropic
     closure with the constant reference state :math:`(n_0, T_{e0})`.
+    With the multimode RZ solver (``n_rz_azimuthal_modes > 1``) the QDSMC markers are placed on the solver's
+    azimuthal samples, and the electron-ion relaxation and the Joule redirect are not yet available.
+
+.. pp:param:: hybrid_pic_model.Te_init_function(x,y,z)
+    :type: ``float`` or ``str``
+    :optional:
+
+    Initial electron temperature, in eV, as a function of position. If
+    :pp:param:`hybrid_pic_model.solve_electron_energy_equation` is on, this replaces the polytropic closure
+    :math:`T_{e0} (n_e/n_0)^{\gamma - 1}` as the initial condition; the density is still the deposited ion
+    density and :math:`P_e = n_e k_B T_e`. This allows, for example, a uniform :math:`T_e` with
+    :math:`\gamma \neq 1` (an isothermal equilibrium with adiabatic electron perturbations). In RZ the
+    function is evaluated at :math:`x = r\cos\theta, y = r\sin\theta`.
 
 .. pp:param:: hybrid_pic_model.include_joule_heating
     :type: ``bool``

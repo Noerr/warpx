@@ -2247,6 +2247,7 @@ class HybridPICSolver(
         "plasma_hyper_resistivity",
         "plasma_resistivity_species",
         "electron_ion_relaxation_rate",
+        "Te_init_function",
         "Jx_external_function",
         "Jy_external_function",
         "Jz_external_function",
@@ -2292,6 +2293,10 @@ class HybridPICSolver(
     electron_ion_relaxation_rate: float | str | None = Field(
         default=None,
         description="Value or expression for the electron-ion energy-equilibration rate ``nu_ei`` in 1/s. Specifying it enables the electron-ion thermal equilibration ``Q_ei`` on the electron temperature, with the conjugate ion heating applied as an energy-conserving drag-diffusion kick on each ion (the required shape-aware ion temperature deposition is enabled automatically on every charged species). The expression may depend on ``rho`` (charge density in C/m^3), ``Te`` and ``Ti`` (temperatures in eV) and ``t`` (time). Only used when ``solve_electron_energy_equation`` is True.",
+    )
+    Te_init_function: float | str | None = Field(
+        default=None,
+        description="Value or expression of ``x``, ``y``, ``z`` for the initial electron temperature in eV. It replaces the polytropic closure ``Te (n/n0)**(gamma-1)`` as the initial condition, with the density still taken from the ions, e.g. a uniform ``Te`` with ``gamma`` != 1. Only used when ``solve_electron_energy_equation`` is True.",
     )
     substeps: int | None = Field(
         default=None,
@@ -2410,6 +2415,13 @@ class HybridPICSolver(
                 "electron_ion_relaxation_rate(rho,Te,Ti,t)",
                 pywarpx.my_constants.mangle_expression(
                     self.electron_ion_relaxation_rate, self._mangle_dict
+                ),
+            )
+        if self.Te_init_function is not None:
+            pywarpx.hybridpicmodel.__setattr__(
+                "Te_init_function(x,y,z)",
+                pywarpx.my_constants.mangle_expression(
+                    self.Te_init_function, self._mangle_dict
                 ),
             )
         pywarpx.hybridpicmodel.substeps = self.substeps

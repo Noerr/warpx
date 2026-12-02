@@ -134,6 +134,19 @@ void HybridPICModel::ReadParameters ()
     m_include_temperature_relaxation =
         pp_hybrid.query("electron_ion_relaxation_rate(rho,Te,Ti,t)", m_nu_ei_expression);
 
+    // Initial electron temperature (eV) for the electron energy equation, in
+    // place of the closure T_e = T_e0 (n/n0)^(gamma-1); e.g. a uniform T_e,
+    // which the closure cannot give for gamma != 1.
+    m_has_Te_init = utils::parser::Query_parserString(
+        pp_hybrid, "Te_init_function(x,y,z)", m_Te_init_expression);
+    if (m_has_Te_init && !m_solve_electron_energy_equation) {
+        ablastr::warn_manager::WMRecordWarning(
+            "HybridPICModel",
+            "hybrid_pic_model.Te_init_function is set but "
+            "solve_electron_energy_equation is off, so it is ignored.",
+            ablastr::warn_manager::WarnPriority::medium);
+    }
+
     // Determine, from the input deck alone, which optional per-species
     // machinery is needed (the particle containers do not exist yet at
     // parameter-parse time, but the species names are available):
@@ -422,6 +435,12 @@ void HybridPICModel::InitData (const ablastr::fields::MultiFabRegister& fields)
     m_nu_ei_parser = std::make_unique<amrex::Parser>(
         utils::parser::makeParser(m_nu_ei_expression, {"rho","Te","Ti","t"}));
     m_nu_ei = m_nu_ei_parser->compile<4>();
+
+    if (m_has_Te_init) {
+        m_Te_init_parser = std::make_unique<amrex::Parser>(
+            utils::parser::makeParser(m_Te_init_expression, {"x","y","z"}));
+        m_Te_init = m_Te_init_parser->compile<3>();
+    }
 
     // --- Per-species resistivity overlay (Phys. Plasmas 31, 012902 (2024), Eq. 10) ---
     // Optional. For any charged species {spec} the user may supply
@@ -2290,6 +2309,69 @@ void HybridPICModel::QDSMCApplyIonHeating (int const lev, amrex::Real const dt,
                 uzp[ip] += -drag*(uzp[ip]-uiz) + sig*amrex::RandomNormal(0._prt, 1._prt, engine);
             });
         }
+    }
+}
+
+
+void HybridPICModel::QDSMCSeedElectronTemperature (int const lev) const
+{
+    ABLASTR_PROFILE("HybridPICModel::QDSMCSeedElectronTemperature()");
+
+    auto & warpx = WarpX::GetInstance();
+    amrex::MultiFab & Te = *warpx.m_fields.get(FieldType::hybrid_electron_temperature_fp, lev);
+    auto const plo = warpx.Geom(lev).ProbLoArray();
+    auto const dx  = warpx.Geom(lev).CellSizeArray();
+    auto const Te_init = m_Te_init;
+    auto const K_per_eV = PhysConst::q_e / PhysConst::kb;   // T[eV] * this = T[K]
+
+    Te.setVal(0.0_rt);
+
+#ifdef WARPX_DIM_RZ
+    int const nmodes = WarpX::n_rz_azimuthal_modes;
+    int const ncomps = 2*nmodes - 1;
+    AzimuthalFTTable const az_tab(nmodes);
+#endif
+
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for (MFIter mfi(Te, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+    {
+        amrex::Array4<amrex::Real> const & Te_arr = Te.array(mfi);
+        // T_e is nodal; cover the ghosts too (QDSMCInitializeKe reads them).
+        amrex::Box box = mfi.tilebox();
+        box.grow(Te.nGrowVect());
+        amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+        {
+            amrex::ignore_unused(j, k);
+#if defined(WARPX_DIM_3D)
+            Te_arr(i, j, k) = K_per_eV * Te_init(
+                plo[0] + i*dx[0], plo[1] + j*dx[1], plo[2] + k*dx[2]);
+#elif defined(WARPX_DIM_XZ)
+            Te_arr(i, j, k) = K_per_eV * Te_init(plo[0] + i*dx[0], 0._rt, plo[1] + j*dx[1]);
+#elif defined(WARPX_DIM_1D_Z)
+            Te_arr(i, j, k) = K_per_eV * Te_init(0._rt, 0._rt, plo[0] + i*dx[0]);
+#elif defined(WARPX_DIM_RZ)
+            amrex::Real const r = plo[0] + i*dx[0];
+            amrex::Real const z = plo[1] + j*dx[1];
+            if (nmodes == 1) {
+                Te_arr(i, j, k) = K_per_eV * Te_init(r, 0._rt, z);
+                return;
+            }
+            constexpr int NM = 2*MAX_PSEUDO_SPECTRAL_NMODES;
+            constexpr int NT = MAX_PSEUDO_SPECTRAL_NTHETA;
+            amrex::Real Te_th[NT]{}, Te_m[NM]{};
+            for (int t = 0; t < az_tab.n_theta; ++t) {
+                amrex::Real const th = (2._rt * MathConst::pi * t) / az_tab.n_theta;
+                Te_th[t] = K_per_eV * Te_init(r*std::cos(th), r*std::sin(th), z);
+            }
+            forward_az_ft(az_tab, Te_th, Te_m);
+            for (int c = 0; c < ncomps; ++c) { Te_arr(i, j, k, c) = Te_m[c]; }
+#else
+            // Radial-only geometries (energy equation not available there).
+            Te_arr(i, j, k) = K_per_eV * Te_init(plo[0] + i*dx[0], 0._rt, 0._rt);
+#endif
+        });
     }
 }
 

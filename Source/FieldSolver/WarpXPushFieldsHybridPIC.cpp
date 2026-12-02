@@ -552,6 +552,14 @@ void WarpX::HybridPICInitializeRhoJandB ()
             m_hybrid_pic_model->QDSMCFillElectronPressureFromTe(
                 lev, *m_fields.get(FieldType::rho_fp, lev));
         }
+    } else if (energy_eq && m_hybrid_pic_model->m_has_Te_init) {
+        // Initial T_e from hybrid_pic_model.Te_init_function instead of the
+        // closure; n_e is the deposited ion density, P_e = n_e k_B T_e.
+        for (int lev = 0; lev <= finest_level; ++lev) {
+            m_hybrid_pic_model->QDSMCSeedElectronTemperature(lev);
+            m_hybrid_pic_model->QDSMCFillElectronPressureFromTe(
+                lev, *m_fields.get(FieldType::rho_fp, lev));
+        }
     } else {
         m_hybrid_pic_model->CalculateElectronPressure(energy_eq);
     }
