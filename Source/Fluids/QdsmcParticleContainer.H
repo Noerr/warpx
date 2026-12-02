@@ -187,12 +187,13 @@ public:
      */
     void ResetParticles (int lev);
 
-private:
     /**
      * @brief Scatter one real attribute of every marker onto a nodal
      *        MultiFab with the order-1 charge-deposition kernel:
      *        field += scale * attribute * S(x). The field is zeroed first
      *        and guard-cell deposits are summed back in afterward.
+     *        (Public only because it launches an extended device lambda,
+     *        which CUDA does not allow in a private member function.)
      */
     void DepositScalar (int lev, int attr, amrex::Real scale,
                         amrex::MultiFab & field);
