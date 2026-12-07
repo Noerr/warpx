@@ -8,6 +8,11 @@ the other fields, while the total current j<c> is the current of the last
 step, centered at t^{n-1/2}. Hence the sum over species at step n must match
 the average of the total current at steps n and n+1.
 
+With the explicit scheme (leapfrog), the momenta synchronized at t^n are the
+average of those at t^{n-1/2} and t^{n+1/2}, so this holds up to the particle
+shape factors. With an implicit scheme, the momenta at t^n are extrapolated
+from the mid-step iterate, so it holds to a larger --tolerance.
+
 Optionally (--reference), also check that the per-species currents equal
 those of another run to round-off (e.g. a run with velocity synchronization
 for diagnostics turned off).
@@ -27,13 +32,18 @@ parser = argparse.ArgumentParser()
 parser.add_argument("plotfile", help="diagnostic at step n")
 parser.add_argument("plotfile_next", help="diagnostic at step n+1")
 parser.add_argument("--reference", help="diagnostic at step n of a reference run")
+parser.add_argument(
+    "--tolerance",
+    type=float,
+    default=1.0e-4,
+    help="tolerance of the time-centering check, relative to max|j|",
+)
 args = parser.parse_args()
 
-# With leapfrog, the momenta synchronized at t^n are the average of those at
-# t^{n-1/2} and t^{n+1/2}, so the comparison is exact up to the particle shape
-# factors (about 1e-5 here). A per-species current at t^{n-1/2} instead of t^n
-# would be off by about 10% in this test.
-tolerance_centering = 1.0e-4
+# Default: explicit scheme, exact up to the particle shape factors (about 1e-5
+# in the Langmuir tests), while a per-species current at t^{n-1/2} instead of
+# t^n is off by 1e-2 (RZ) to 0.2 (3D) there.
+tolerance_centering = args.tolerance
 tolerance_reference = 1.0e-12
 
 
