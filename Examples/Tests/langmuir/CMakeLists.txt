@@ -224,6 +224,16 @@ add_warpx_test(
 )
 
 add_warpx_test(
+    test_3d_langmuir_multi_jspecies  # name
+    3  # dims
+    2  # nprocs
+    inputs_test_3d_langmuir_multi_jspecies  # inputs
+    "analysis_jspecies.py diags/diag1000010"  # analysis
+    OFF  # checksum
+    OFF  # dependency
+)
+
+add_warpx_test(
     test_3d_langmuir_multi_nodal  # name
     3  # dims
     2  # nprocs
@@ -383,6 +393,16 @@ add_warpx_test(
     inputs_test_rz_langmuir_multi  # inputs
     "analysis_rz.py diags/diag1000080"  # analysis
     "analysis_default_regression.py --path diags/diag1000080"  # checksum
+    OFF  # dependency
+)
+
+add_warpx_test(
+    test_rz_langmuir_multi_jspecies  # name
+    RZ  # dims
+    2  # nprocs
+    inputs_test_rz_langmuir_multi_jspecies  # inputs
+    "analysis_jspecies.py diags/diag1000010"  # analysis
+    OFF  # checksum
     OFF  # dependency
 )
 
