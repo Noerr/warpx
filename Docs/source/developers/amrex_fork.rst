@@ -5,8 +5,13 @@ AMReX fork used by this branch
 
 This branch does **not** build against ``AMReX-Codes/amrex``. It pulls AMReX
 from ``https://github.com/Noerr/amrex.git``, branch
-``noerr/restart-1x-read-26.11``, which is the upstream ``26.11`` tag plus
-eight commits (carried forward unchanged from ``noerr/restart-1x-read-26.08``).
+``noerr/restart-1x-read-26.12``, which is the upstream ``26.12`` tag plus
+seven commits carried forward from ``noerr/restart-1x-read-26.11``. The
+temporary diagnostics commit ``f4f45de84`` was not carried forward, and the two
+buffer-size lines of ``beb8c444b``'s instrumentation were dropped where they
+conflicted with upstream's reworked ``packBuffer`` and receive buffer
+(AMReX #6222, #6229). The commit hashes below are those of the original fork
+commits.
 
 They address three *different* defects. The first two both surface during
 checkpoint **restart** and were conflated during the investigation; the third
@@ -33,9 +38,6 @@ is on the **write** side and is unrelated to either:
      - asynchronous output was invisible: not profiled, and nothing recorded
        when a write finished or when the drain at exit began
      - observability
-   * - ``f4f45de84``
-     - temporary diagnostics, off unless ``AMREX_RESTART_DEBUG`` is set
-     - —
 
 Of the two restart defects, ``beb8c444b`` is the one that actually blocks
 restart at scale. ``219119eb6`` is real but was never the blocker, and earlier
@@ -308,31 +310,20 @@ ranks share a file, one rank may surface another's error. At
 Not addressed: the field/plotfile async path has not been audited for the same
 gap.
 
-Diagnostics (``f4f45de84`` and ``beb8c444b``)
----------------------------------------------
+Diagnostics (``beb8c444b``)
+---------------------------
 
 Set ``AMREX_RESTART_DEBUG=1`` to have the restart path report what it is doing.
 Nothing prints unless the variable is set::
 
     [restart-dbg] lev=0 boxarray_matches=yes -> read_dm=container (no shuffle)
-    [restart-dbg] rank=N lev=0 boxes_in_file=? boxes_this_rank=? particles_this_rank=? largest_box=?
-    [restart-dbg] resize rank=N lev=0 grid=G tile=T old=? new=? cap=? delta_MiB=?
     [restart-dbg] copyPlan  rank=N tot_snds=0 tot_rcvs=0 -> EARLY-OUT, no buffers allocated
-    [restart-dbg] packBuffer rank=N snd_buffer_bytes=0 (0 MiB) arena=device
-    [restart-dbg] rcvBuffer  rank=N rcv_buffer_bytes=0 (0 MiB) nrcvs=0
 
-The buffer lines print their size even when it is zero, so "no buffer was
-allocated" appears as an explicit ``0`` rather than as an absent line. Note that
-when the early-out fires, ``packBuffer`` and ``rcvBuffer`` do not print for that
-call at all, because ``buildMPIStart`` returns first — so the positive
-confirmation is the ``EARLY-OUT`` line together with the absence of nonzero
-buffer lines during ``InitData``. Buffer lines reappear once stepping begins,
-which is the check that the instrumentation is live rather than silently off.
-
-``AMREX_RESTART_PRESIZE=1`` also exists, reserving destination tiles to their
-known final size. Measurement showed every tile is sized exactly once
-(``old=0`` on every resize line), so it is a confirmed no-op and is retained
-only for completeness.
+The positive confirmation of the fix is the ``EARLY-OUT`` line during
+``InitData``. On the 26.08 and 26.11 fork branches, ``f4f45de84`` added further
+lines (per-rank read sizes, tile resizes, send/receive buffer sizes) and an
+``AMREX_RESTART_PRESIZE`` option that measurement showed to be a no-op; neither
+is on this branch.
 
 Status
 ------
@@ -389,9 +380,9 @@ a stock-AMReX build.
    independent of the restart fix above — the Aurora restart succeeded because
    of ``beb8c444b``, not because of it.
 
-   ``f4f45de84`` is explicitly temporary. Its ``AMREX_RESTART_PRESIZE`` path is
-   a confirmed no-op; its logging is what made the diagnosis possible and is
-   worth retaining until Frontier has run the same test.
+   ``f4f45de84`` (temporary logging and the no-op ``AMREX_RESTART_PRESIZE``)
+   was dropped when the fork moved to 26.12. It is still on
+   ``noerr/restart-1x-read-26.11`` if the Frontier test needs its output.
 
 Upstream status
 ---------------
@@ -419,7 +410,7 @@ stock builds can be produced from identical WarpX source::
     # stock AMReX, same WarpX tree
     cmake -S . -B build_stock \
         -DWarpX_amrex_repo=https://github.com/AMReX-Codes/amrex.git \
-        -DWarpX_amrex_branch=26.11
+        -DWarpX_amrex_branch=26.12
 
 Two things to establish, in order:
 
@@ -438,7 +429,7 @@ Two committed values select the fork. To go back to stock AMReX:
 
 * ``cmake/dependencies/AMReX.cmake`` — set ``WarpX_amrex_repo`` back to
   ``https://github.com/AMReX-Codes/amrex.git``
-* ``dependencies.json`` — set ``commit_amrex`` back to ``26.11``
+* ``dependencies.json`` — set ``commit_amrex`` back to ``26.12``
 
 Both can also be overridden at configure time without editing the tree, as
 shown above, which is the quickest way to A/B the patch.
