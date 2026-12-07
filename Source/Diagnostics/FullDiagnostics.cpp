@@ -460,7 +460,7 @@ FullDiagnostics::InitializeFieldFunctorsRZopenPMD (int lev)
                 // local MultiFabs.
                 const int sp_idx = m_J_per_species_index[i_J_species];
                 m_all_field_functors[lev][comp] = std::make_unique<JFunctor>(idir, lev, m_crse_ratio,
-                                                            false, /*deposit_current=*/false,
+                                                            false, /*deposit_current=*/!m_solver_deposits_current,
                                                             ncomp, /*species_index=*/sp_idx);
                 if (update_varnames) {
                     AddRZModesToOutputNames(std::string("j"+field_names[idir]+"_")
@@ -1041,7 +1041,7 @@ FullDiagnostics::InitializeFieldFunctors (int lev)
                 // local MultiFabs.
                 const int sp_idx = m_J_per_species_index[i_J_species];
                 m_all_field_functors[lev][comp] = std::make_unique<JFunctor>(idir, lev, m_crse_ratio, true,
-                                                                             /*deposit_current=*/false,
+                                                                             /*deposit_current=*/!m_solver_deposits_current,
                                                                              /*ncomp=*/1, /*species_index=*/sp_idx);
                 ++i_J_species;
             } else if ( m_varnames_fields[comp] == "j"+field_names[idir]+"_displacement" ) {
