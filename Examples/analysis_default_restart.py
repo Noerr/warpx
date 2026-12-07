@@ -50,15 +50,13 @@ def check_restart(filename, tolerance=1e-12):
     )
 
     # Separate grid fields from particle fields. Particle fields use the
-    # species name as field type; grid fields use 'boxlib'.
-    particle_species = set()
-    grid_fields = []
-    for field in ds_benchmark.field_list:
-        ftype, fname = field
-        if ftype == "boxlib":
-            grid_fields.append(field)
-        elif ftype != "all":
-            particle_species.add(ftype)
+    # species name as field type; the union type "all" duplicates them.
+    particle_species = set(ds_benchmark.particle_types_raw)
+    grid_fields = [
+        field
+        for field in ds_benchmark.field_list
+        if field[0] not in particle_species and field[0] != "all"
+    ]
 
     print(f"\ntolerance = {tolerance}")
     print()
@@ -86,6 +84,17 @@ def check_restart(filename, tolerance=1e-12):
 
         sort_r = np.lexsort((id_r, cpu_r))
         sort_b = np.lexsort((id_b, cpu_b))
+
+        # Both runs must hold the same particles before attributes are compared
+        assert id_r.size == id_b.size, (
+            f"{species}: {id_r.size} particles after restart, {id_b.size} in the original run"
+        )
+        assert np.array_equal(id_r[sort_r], id_b[sort_b]) and np.array_equal(
+            cpu_r[sort_r], cpu_b[sort_b]
+        ), f"{species}: particle (cpu, id) sets differ between restart and original run"
+        if id_b.size == 0:
+            print(f"species: {species}; no particles")
+            continue
 
         for field in species_fields:
             if field[1] in ("particle_id", "particle_cpu"):
