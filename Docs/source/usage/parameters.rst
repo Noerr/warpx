@@ -4934,7 +4934,12 @@ In-situ capabilities can be used by turning on Sensei or Ascent (provided they a
     The default :pp:param:`<diag_name>.fields_to_plot` is to write all possible field components for the geometry.
     Per-species current density components are also available as ``jx_<species_name>``, ``jy_<species_name>``, ``jz_<species_name>`` (or the geometry-appropriate direction names).
     In the PICMI Python interface, the convenience name ``J_<species_name>`` in ``data_list`` expands to all three per-direction components, mirroring the way ``J`` expands to ``jx, jy, jz``.
-    Per-species current density is the unfiltered first moment of particle velocity ⟨q·v⟩(x), computed by on-demand re-deposition at diagnostic time (one current deposition per requested species per diagnostic period). The deposited field is processed through ``SumBoundary`` so MPI partition seams are not visible in the output, but ``warpx.use_filter`` is deliberately **not** applied — the bilinear filter is a numerical regularization for the field solve, and per-species J is more informative without the smoothing kernel folded in. As a result, in runs with ``warpx.use_filter = 1`` the sum of per-species ``j*_<species>`` will not byte-match the total ``j*`` — the difference is a filter residual and is by design. To recover the filtered total from per-species output, apply the same bilinear filter in post-processing.
+    Per-species current density is computed by depositing the current of that species again at diagnostic time, from the same particle state as the deposition in the particle push (with the explicit scheme: momenta at :math:`t^{n+1/2}`, also when :pp:param:`warpx.synchronize_velocity_for_diagnostics` is on).
+    The sum of the per-species ``j*_<species>`` then equals the total ``j*`` to round-off, with two exceptions.
+    First, ``warpx.use_filter`` is not applied to the per-species current, so with the filter on, the two differ by the filter residual; apply the same filter in post-processing to recover the filtered total.
+    Second, with an implicit evolve scheme, the per-species current is that of the particle state at the end of the step.
+    At step 0, before any current has been deposited, the total ``j*`` is zero while ``j*_<species>`` holds the current of the initial particles.
+    This costs one extra current deposition per requested species and component at each diagnostic output.
     The default ``<diag_name>.fields_to_plot`` is to write all possible field components for the geometry.
     When the special value ``none`` is specified, no fields are written out.
     Note that the fields are averaged on the cell centers before they are written to file.
