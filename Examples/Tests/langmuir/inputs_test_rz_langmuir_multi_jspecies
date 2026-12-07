@@ -1,0 +1,8 @@
+# base input parameters
+FILE = inputs_base_rz
+
+# test input parameters
+my_constants.max_step = 10
+diag1.intervals = 10
+diag1.dump_rz_modes = 0
+diag1.fields_to_plot = jr jt jz jr_electrons jt_electrons jz_electrons jr_ions jt_ions jz_ions
