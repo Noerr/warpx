@@ -51,11 +51,13 @@ def check_restart(filename, tolerance=1e-12):
 
     # Separate grid fields from particle fields. Particle fields use the
     # species name as field type; the union type "all" duplicates them.
-    particle_species = set(ds_benchmark.particle_types_raw)
+    # A species can be listed in the plotfile without any particle data.
+    particle_types = set(ds_benchmark.particle_types_raw) | {"all"}
+    particle_species = {
+        ftype for ftype, _ in ds_benchmark.field_list if ftype in particle_types
+    } - {"all"}
     grid_fields = [
-        field
-        for field in ds_benchmark.field_list
-        if field[0] not in particle_species and field[0] != "all"
+        field for field in ds_benchmark.field_list if field[0] not in particle_types
     ]
 
     print(f"\ntolerance = {tolerance}")
