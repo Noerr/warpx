@@ -20,10 +20,8 @@ public:
      * \param[in] convertRZmodes2cartesian (in cylindrical) whether to
      *            sum all modes in mf_src before cell-centering into dst multifab.
      * \param[in] deposit_current whether to deposit current. Used to output current in cases
-                  where no field solve is used. With species_index >= 0, whether no solver
-                  deposits the current: the species current is then deposited from the
-                  current particle state, like the total; otherwise it reproduces the
-                  deposition of the explicit particle push.
+                  where no field solve is used. Ignored when species_index >= 0 (per-species
+                  output always redeposits fresh into local temporaries).
      * \param[in] species_index index of species to dump j per species. Defaults to -1
      *            (dump the total j from current_fp). When >= 0, this functor allocates
      *            three local MultiFabs at level lev, redeposits the requested species's

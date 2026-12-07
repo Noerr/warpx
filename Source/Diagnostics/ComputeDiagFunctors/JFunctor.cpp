@@ -114,40 +114,31 @@ JFunctor::operator() (amrex::MultiFab& mf_dst, int dcomp, const int /*i_buffer*/
         auto& pc = warpx.GetPartContainer().GetParticleContainer(m_species_index);
         const amrex::Real dt = warpx.getdt(m_lev);
 
-        if (m_deposit_current) {
-            // No solver deposits current: the total j is also deposited here,
-            // from the current particle state, so use the same convention.
-            pc.DepositCurrent(jspec_temp, dt, 0.0_rt);
-        } else if (warpx.evolve_scheme == EvolveScheme::Explicit) {
-            // Reproduce the deposition of the explicit particle push, so that
-            // the sum over species equals the total j: momenta at t^{n+1/2},
-            // positions at t^{n+1}, and relative_time = -dt/2.
-            // If the momenta were synchronized with the positions for the
-            // diagnostics, push them back by dt/2 (as the next step will do)
-            // and restore the saved values afterwards, so that the simulation
-            // is unchanged by this diagnostic.
-            const bool synchronized = warpx.getis_synchronized();
-            SavedMomenta saved;
-            if (synchronized) {
-                saved = SaveMomenta(pc, m_lev);
-                pc.PushP(m_lev, -0.5_rt*dt,
-                    *warpx.m_fields.get(FieldType::Efield_aux, Direction{0}, m_lev),
-                    *warpx.m_fields.get(FieldType::Efield_aux, Direction{1}, m_lev),
-                    *warpx.m_fields.get(FieldType::Efield_aux, Direction{2}, m_lev),
-                    *warpx.m_fields.get(FieldType::Bfield_aux, Direction{0}, m_lev),
-                    *warpx.m_fields.get(FieldType::Bfield_aux, Direction{1}, m_lev),
-                    *warpx.m_fields.get(FieldType::Bfield_aux, Direction{2}, m_lev),
-                    MomentumPushType::Full);
-            }
-            pc.DepositCurrent(jspec_temp, dt, -0.5_rt*dt);
-            if (synchronized) {
-                RestoreMomenta(pc, m_lev, saved);
-            }
-        } else {
-            // Implicit schemes deposit the current from the iterated mid-step
-            // particle state, which is not available here: this is the current
-            // of the end-of-step particle state.
-            pc.DepositCurrent(jspec_temp, dt, 0.0_rt);
+        // Deposit the current of this species at the time of the diagnostic,
+        // like the other fields: positions and momenta at t^n, relative_time = 0.
+        // (The total j is the current of the last step, centered at t^{n-1/2}.)
+        // With the explicit scheme, the momenta lag the positions by dt/2 unless
+        // they were synchronized for the diagnostics: push them forward by dt/2,
+        // as the synchronization does, and restore the saved values afterwards,
+        // so that the simulation is unchanged by this diagnostic.
+        const bool push_momenta = (warpx.evolve_scheme == EvolveScheme::Explicit)
+                                  && !warpx.getis_synchronized();
+        SavedMomenta saved;
+        if (push_momenta) {
+            saved = SaveMomenta(pc, m_lev);
+            warpx.PrepareFieldsForMomentumPush();
+            pc.PushP(m_lev, 0.5_rt*dt,
+                *warpx.m_fields.get(FieldType::Efield_aux, Direction{0}, m_lev),
+                *warpx.m_fields.get(FieldType::Efield_aux, Direction{1}, m_lev),
+                *warpx.m_fields.get(FieldType::Efield_aux, Direction{2}, m_lev),
+                *warpx.m_fields.get(FieldType::Bfield_aux, Direction{0}, m_lev),
+                *warpx.m_fields.get(FieldType::Bfield_aux, Direction{1}, m_lev),
+                *warpx.m_fields.get(FieldType::Bfield_aux, Direction{2}, m_lev),
+                MomentumPushType::Full);
+        }
+        pc.DepositCurrent(jspec_temp, dt, 0.0_rt);
+        if (push_momenta) {
+            RestoreMomenta(pc, m_lev, saved);
         }
 
 #if defined(WARPX_DIM_RZ) || defined(WARPX_DIM_RCYLINDER) || defined(WARPX_DIM_RSPHERE)
@@ -157,9 +148,7 @@ JFunctor::operator() (amrex::MultiFab& mf_dst, int dcomp, const int /*i_buffer*/
 
         // Sum the guard-cell contributions, as WarpX::SyncCurrent does for the
         // total current. The filter (warpx.use_filter) is not applied:
-        // per-species j is the unfiltered first moment q<v>(x), so with the
-        // filter on, the sum over species differs from the total j by the
-        // filter residual.
+        // per-species j is the unfiltered first moment q<v>(x).
         const amrex::Periodicity& period = warpx.Geom(m_lev).periodicity();
         warpx.SumBoundaryJ(jspec_temp, m_lev, period);
 
