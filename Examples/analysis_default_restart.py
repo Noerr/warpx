@@ -50,14 +50,15 @@ def check_restart(filename, tolerance=1e-12):
     )
 
     # Separate grid fields from particle fields. Particle fields use the
-    # species name as field type; the union type "all" duplicates them.
-    # A species can be listed in the plotfile without any particle data.
-    particle_types = set(ds_benchmark.particle_types_raw) | {"all"}
-    particle_species = {
-        ftype for ftype, _ in ds_benchmark.field_list if ftype in particle_types
-    } - {"all"}
+    # species name as field type; yt's particle unions (e.g. "all", "nbody")
+    # duplicate them. A species can be listed without any particle data.
+    # (field_list builds the index, which also defines the unions.)
+    field_list = ds_benchmark.field_list
+    species_types = set(ds_benchmark.particle_types_raw)
+    union_types = set(getattr(ds_benchmark, "particle_unions", {})) | {"all"}
+    particle_species = {ftype for ftype, _ in field_list if ftype in species_types}
     grid_fields = [
-        field for field in ds_benchmark.field_list if field[0] not in particle_types
+        field for field in field_list if field[0] not in species_types | union_types
     ]
 
     print(f"\ntolerance = {tolerance}")
@@ -77,7 +78,7 @@ def check_restart(filename, tolerance=1e-12):
     # Redistribute() after checkpoint-restart may reorder particles across
     # tiles/ranks. The (cpu, id) pair is the unique particle key in AMReX.
     for species in sorted(particle_species):
-        species_fields = [f for f in ds_benchmark.field_list if f[0] == species]
+        species_fields = [f for f in field_list if f[0] == species]
 
         id_r = np.atleast_1d(ad_restart[(species, "particle_id")].squeeze().v)
         id_b = np.atleast_1d(ad_benchmark[(species, "particle_id")].squeeze().v)
