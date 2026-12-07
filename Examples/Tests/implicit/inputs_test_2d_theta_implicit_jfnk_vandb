@@ -6,6 +6,9 @@ my_constants.nppcz = 10          # number of particles/cell in each dim
 
 max_step = 20
 amr.n_cell = 40 40
+# 9 boxes on 2 ranks. The base's 8 gives 25: over 12 boxes per GPU, GPU builds warn,
+# and abort_on_warning_threshold = high turns the warning into an abort.
+amr.max_grid_size = 16
 geometry.dims = 2
 geometry.prob_lo = 0.0  0.0  # physical domain
 geometry.prob_hi = 10.0*de0  10.0*de0
