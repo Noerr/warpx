@@ -397,8 +397,7 @@ FullDiagnostics::InitializeFieldFunctorsRZopenPMD (int lev)
     int i_P_species = 0;
     // Species index to loop over species that dump heat flux per species
     int i_Q_species = 0;
-    // Counter over m_J_per_species_index entries (one entry per jx_/jy_/jz_<species>
-    // occurrence in fields_to_plot).
+    // Species index to loop over species that dump current density per species
     int i_J_species = 0;
     const int ncomp = ncomp_multimodefab;
     // This function is called multiple times, for different values of `lev`
@@ -453,20 +452,6 @@ FullDiagnostics::InitializeFieldFunctorsRZopenPMD (int lev)
                 if (update_varnames) {
                     AddRZModesToOutputNames(std::string("j"+field_names[idir]), ncomp);
                 }
-            } else if ( m_varnames_fields[comp].rfind("j"+field_names[idir]+"_", 0) == 0
-                        && m_varnames_fields[comp] != "j"+field_names[idir]+"_displacement" ){
-                // Per-species current density component. The JFunctor allocates a
-                // fresh per-species J at diagnostic time via DepositCurrent on
-                // local MultiFabs.
-                const int sp_idx = m_J_per_species_index[i_J_species];
-                m_all_field_functors[lev][comp] = std::make_unique<JFunctor>(idir, lev, m_crse_ratio,
-                                                            false, /*deposit_current=*/false,
-                                                            ncomp, /*species_index=*/sp_idx);
-                if (update_varnames) {
-                    AddRZModesToOutputNames(std::string("j"+field_names[idir]+"_")
-                                            + m_all_species_names[sp_idx], ncomp);
-                }
-                ++i_J_species;
             } else if ( m_varnames_fields[comp] == "j"+field_names[idir]+"_displacement" ){
                 m_all_field_functors[lev][comp] = std::make_unique<JdispFunctor>(idir, lev, m_crse_ratio,
                                                             false, ncomp);
@@ -502,6 +487,21 @@ FullDiagnostics::InitializeFieldFunctorsRZopenPMD (int lev)
         }
         // Check if comp was found above
         if (m_all_field_functors[lev][comp]) {continue;}
+
+        if ( m_varnames_fields[comp].starts_with("J_") ){
+            // Per-species current density: all three directions, each with all modes
+            const int sp_idx = m_J_per_species_index[i_J_species];
+            m_all_field_functors[lev][comp] = std::make_unique<JFunctor>(0, lev, m_crse_ratio,
+                                                        false, /*deposit_current=*/false,
+                                                        ncomp, /*species_index=*/sp_idx);
+            if (update_varnames) {
+                for (const auto& dir : JFunctor::DirectionNames()) {
+                    AddRZModesToOutputNames("j" + dir + "_" + m_all_species_names[sp_idx], ncomp);
+                }
+            }
+            ++i_J_species;
+            continue;
+        }
 
         if ( m_varnames_fields[comp] == "rho" ){
             // Initialize rho functor to dump total rho
@@ -989,8 +989,7 @@ FullDiagnostics::InitializeFieldFunctors (int lev)
     // Species index to loop over species that dump heat flux per species
     int i_Q_species = 0;
 
-    // Counter over m_J_per_species_index entries (one entry per jx_/jy_/jz_<species>
-    // occurrence, consumed here in directional order)
+    // Species index to loop over species that dump current density per species
     int i_J_species = 0;
 
     const auto nvar = static_cast<int>(m_varnames_fields.size());
@@ -1036,16 +1035,6 @@ FullDiagnostics::InitializeFieldFunctors (int lev)
             } else if ( m_varnames_fields[comp] == "j"+field_names[idir] ){
                 m_all_field_functors[lev][comp] = std::make_unique<JFunctor>(idir, lev, m_crse_ratio, true, deposit_current);
                 deposit_current = false;
-            } else if ( m_varnames_fields[comp].starts_with("j"+field_names[idir]+"_")
-                        && m_varnames_fields[comp] != "j"+field_names[idir]+"_displacement" ){
-                // Per-species current density component. The JFunctor allocates a
-                // fresh per-species J at diagnostic time via DepositCurrent on
-                // local MultiFabs.
-                const int sp_idx = m_J_per_species_index[i_J_species];
-                m_all_field_functors[lev][comp] = std::make_unique<JFunctor>(idir, lev, m_crse_ratio, true,
-                                                                             /*deposit_current=*/false,
-                                                                             /*ncomp=*/1, /*species_index=*/sp_idx);
-                ++i_J_species;
             } else if ( m_varnames_fields[comp] == "j"+field_names[idir]+"_displacement" ) {
                     m_all_field_functors[lev][comp] = std::make_unique<JdispFunctor>(idir, lev, m_crse_ratio, true);
             } else if ( m_varnames_fields[comp] == "A"+field_names[idir] ){
@@ -1066,7 +1055,14 @@ FullDiagnostics::InitializeFieldFunctors (int lev)
         // Check if comp was found above
         if (m_all_field_functors[lev][comp]) {continue;}
 
-        if ( m_varnames_fields[comp] == "rho" ){
+        if ( m_varnames_fields[comp].starts_with("J_") ){
+            // Per-species current density: all three directions
+            m_all_field_functors[lev][comp] = std::make_unique<JFunctor>(0, lev, m_crse_ratio, true,
+                                                                         /*deposit_current=*/false,
+                                                                         /*ncomp=*/1,
+                                                                         /*species_index=*/m_J_per_species_index[i_J_species]);
+            ++i_J_species;
+        } else if ( m_varnames_fields[comp] == "rho" ){
             // Initialize rho functor to dump total rho
             m_all_field_functors[lev][comp] = std::make_unique<RhoFunctor>(lev, m_crse_ratio, true);
         } else if ( m_varnames_fields[comp].starts_with("rho_")){
