@@ -25,7 +25,9 @@
 
 #include <array>
 #include <map>
+#include <string>
 #include <utility>
+#include <vector>
 
 using namespace amrex::literals;
 using warpx::fields::FieldType;
@@ -77,11 +79,24 @@ JFunctor::JFunctor (const int dir, int lev,
                    bool convertRZmodes2cartesian,
                    bool deposit_current,
                    int ncomp, int species_index)
-    : ComputeDiagFunctor(ncomp, crse_ratio), m_dir(dir), m_lev(lev),
+    : ComputeDiagFunctor((species_index >= 0) ? 3*ncomp : ncomp, crse_ratio), m_dir(dir), m_lev(lev),
       m_convertRZmodes2cartesian(convertRZmodes2cartesian),
       m_deposit_current(deposit_current),
-      m_species_index(species_index)
+      m_species_index(species_index),
+      m_ncomp_per_dir(ncomp)
 { }
+
+std::vector<std::string>
+JFunctor::DirectionNames ()
+{
+#if defined(WARPX_DIM_RZ) || defined(WARPX_DIM_RCYLINDER)
+    return {"r", "t", "z"};
+#elif defined(WARPX_DIM_RSPHERE)
+    return {"r", "t", "p"};
+#else
+    return {"x", "y", "z"};
+#endif
+}
 
 void
 JFunctor::operator() (amrex::MultiFab& mf_dst, int dcomp, const int /*i_buffer*/) const
@@ -90,40 +105,33 @@ JFunctor::operator() (amrex::MultiFab& mf_dst, int dcomp, const int /*i_buffer*/
 
     auto& warpx = WarpX::GetInstance();
 
-    // Per-species path: redeposit just the requested species into fresh local
-    // MultiFabs, then interpolate the requested direction into mf_dst. We must
-    // NOT reuse warpx.m_fields current_fp slots here (that would overwrite the
-    // live total current that physics needs).
     if (m_species_index >= 0) {
-        amrex::MultiFab* live_jx = warpx.m_fields.get(FieldType::current_fp, Direction{0}, m_lev);
-        amrex::MultiFab* live_jy = warpx.m_fields.get(FieldType::current_fp, Direction{1}, m_lev);
-        amrex::MultiFab* live_jz = warpx.m_fields.get(FieldType::current_fp, Direction{2}, m_lev);
-
-        amrex::MultiFab tmp_jx(live_jx->boxArray(), live_jx->DistributionMap(),
-                               live_jx->nComp(), live_jx->nGrowVect());
-        amrex::MultiFab tmp_jy(live_jy->boxArray(), live_jy->DistributionMap(),
-                               live_jy->nComp(), live_jy->nGrowVect());
-        amrex::MultiFab tmp_jz(live_jz->boxArray(), live_jz->DistributionMap(),
-                               live_jz->nComp(), live_jz->nGrowVect());
-        tmp_jx.setVal(0.0);
-        tmp_jy.setVal(0.0);
-        tmp_jz.setVal(0.0);
-
-        ablastr::fields::MultiLevelVectorField jspec_temp {
-            ablastr::fields::VectorField{ &tmp_jx, &tmp_jy, &tmp_jz }
+        // Per-species current: deposit one species into temporary MultiFabs shaped
+        // like current_fp, which holds the total current used by the field solver,
+        // and write all three directions.
+        std::array<amrex::MultiFab, 3> tmp_j;
+        for (int idim = 0; idim < 3; ++idim) {
+            amrex::MultiFab const& live_j =
+                *warpx.m_fields.get(FieldType::current_fp, Direction{idim}, m_lev);
+            tmp_j[idim].define(live_j.boxArray(), live_j.DistributionMap(),
+                               live_j.nComp(), live_j.nGrowVect());
+            tmp_j[idim].setVal(0.0_rt);
+        }
+        ablastr::fields::MultiLevelVectorField const jspec {
+            ablastr::fields::VectorField{ &tmp_j[0], &tmp_j[1], &tmp_j[2] }
         };
 
         auto& pc = warpx.GetPartContainer().GetParticleContainer(m_species_index);
-        const amrex::Real dt = warpx.getdt(m_lev);
+        amrex::Real const dt = warpx.getdt(m_lev);
 
-        // Deposit the current of this species at the time of the diagnostic,
-        // like the other fields: positions and momenta at t^n, relative_time = 0.
-        // (The total j is the current of the last step, centered at t^{n-1/2}.)
-        // With the explicit scheme, the momenta lag the positions by dt/2 unless
-        // they were synchronized for the diagnostics: push them forward by dt/2,
-        // as the synchronization does, and restore the saved values afterwards,
-        // so that the simulation is unchanged by this diagnostic.
-        const bool push_momenta = (warpx.evolve_scheme == EvolveScheme::Explicit)
+        // Deposit at the time of the diagnostic, t^n, like the other fields:
+        // positions and momenta at t^n, relative_time = 0. (The total j is the
+        // current of the last step, centered at t^{n-1/2}.) With the explicit
+        // scheme, the momenta lag the positions by dt/2 unless they were
+        // synchronized for the diagnostics: push them forward by dt/2, as the
+        // synchronization does, and restore the saved values afterwards, so that
+        // the simulation is unchanged by this diagnostic.
+        bool const push_momenta = (warpx.evolve_scheme == EvolveScheme::Explicit)
                                   && !warpx.getis_synchronized();
         SavedMomenta saved;
         if (push_momenta) {
@@ -138,32 +146,24 @@ JFunctor::operator() (amrex::MultiFab& mf_dst, int dcomp, const int /*i_buffer*/
                 *warpx.m_fields.get(FieldType::Bfield_aux, Direction{2}, m_lev),
                 MomentumPushType::Full);
         }
-        pc.DepositCurrent(jspec_temp, dt, 0.0_rt);
+        pc.DepositCurrent(jspec, dt, 0.0_rt);
         if (push_momenta) {
             RestoreMomenta(pc, m_lev, saved);
         }
 
-        // Sum the guard-cell contributions, as WarpX::SyncCurrent does for the
-        // total current. The filter (warpx.use_filter) is not applied:
-        // per-species j is the unfiltered first moment q<v>(x).
-        const amrex::Periodicity& period = warpx.Geom(m_lev).periodicity();
-        warpx.SumBoundaryJ(jspec_temp, m_lev, period);
-
-        // Same post-deposition steps as the total current: field boundary
-        // conditions and, in RZ, the inverse cell-volume scaling.
-        warpx.FinalizeJOnLevel(m_lev, &tmp_jx, &tmp_jy, &tmp_jz, PatchType::fine);
+        // Same post-processing as the total current, except the filter: sum the
+        // guard cells, apply the field boundary conditions and, in RZ, the
+        // inverse cell-volume scaling.
+        for (auto& J : tmp_j) {
+            WarpXSumGuardCells(J, warpx.Geom(m_lev).periodicity(), J.nGrowVect(), 0, J.nComp());
+        }
+        warpx.FinalizeJOnLevel(m_lev, &tmp_j[0], &tmp_j[1], &tmp_j[2], PatchType::fine);
 
         for (int idim = 0; idim < 3; ++idim) {
-            jspec_temp[0][idim]->FillBoundary(period);
+            InterpolateMFForDiag(
+                mf_dst, tmp_j[idim], dcomp + idim*m_ncomp_per_dir,
+                warpx.DistributionMap(m_lev), m_convertRZmodes2cartesian, m_ncomp_per_dir);
         }
-
-        amrex::MultiFab* m_mf_src = jspec_temp[0][m_dir];
-        WARPX_ALWAYS_ASSERT_WITH_MESSAGE(m_mf_src != nullptr, "m_mf_src can't be a nullptr.");
-        AMREX_ASSUME(m_mf_src != nullptr);
-
-        InterpolateMFForDiag(
-            mf_dst, *m_mf_src, dcomp,
-            warpx.DistributionMap(m_lev), m_convertRZmodes2cartesian);
         return;
     }
 
