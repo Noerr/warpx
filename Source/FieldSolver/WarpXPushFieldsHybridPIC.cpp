@@ -59,7 +59,7 @@ void WarpX::HybridPICEvolveFields ()
 
     // The particles have now been pushed to their t_{n+1} positions.
     // Perform charge deposition at t_{n+1} and current deposition at t_{n+1/2}.
-    HybridPICDepositRhoAndJ();
+    HybridPICDepositRhoAndJ(-0.5_rt*dt[0]);
 
     // Electron pressure/temperature update at t=n+1, right after the
     // deposition. With solve_electron_energy_equation on, the QDSMC
@@ -279,7 +279,7 @@ void WarpX::HybridPICEvolveFields ()
     }
 }
 
-void WarpX::HybridPICDepositRhoAndJ ()
+void WarpX::HybridPICDepositRhoAndJ (amrex::Real const current_relative_time)
 {
     using ablastr::fields::Direction;
     using warpx::fields::FieldType;
@@ -287,7 +287,7 @@ void WarpX::HybridPICDepositRhoAndJ ()
     auto current_fp = m_fields.get_mr_levels_alldirs(FieldType::current_fp, finest_level);
     auto rho_fp = m_fields.get_mr_levels(FieldType::rho_fp, finest_level);
     if (m_hybrid_pic_model->m_need_per_species_fields) {
-        // Per-species deposition at t_{n+1} (rho) and t_{n-1/2} (J): each
+        // Per-species deposition of rho and J (J at current_relative_time): each
         // charged species deposits once into its own MultiFabs and the raw
         // deposits are accumulated into the totals rho_fp / current_fp. The
         // per-species fields are synchronized and converted to physical
@@ -307,7 +307,7 @@ void WarpX::HybridPICDepositRhoAndJ ()
             for (auto const & J_lev : J_spec) {
                 for (int idim = 0; idim < 3; ++idim) { J_lev[idim]->setVal(0._rt); }
             }
-            pc.DepositCurrent(J_spec, dt[0], -0.5_rt * dt[0]);
+            pc.DepositCurrent(J_spec, dt[0], current_relative_time);
             pc.DepositCharge(rho_spec, /*local*/true, /*reset*/true,
                              /*interpolate_across_levels*/false);
             // Accumulate the RAW (locally deposited, unsummed) per-species
@@ -367,13 +367,13 @@ void WarpX::HybridPICDepositRhoAndJ ()
             }
         }
     } else {
-        // Single-pass deposition (rho at t_{n+1}, J at t_{n-1/2}): no active
+        // Single-pass deposition (J at current_relative_time): no active
         // feature consumes the per-species fields, so skip the per-species
         // deposits and guard-cell sums entirely. Zeroing is handled inside;
         // boundary conditions and radial volume scaling are applied below,
         // in FinalizeRho() and FinalizeJ().
         mypc->DepositCharge(rho_fp, 0._rt);
-        mypc->DepositCurrent(current_fp, dt[0], -0.5_rt * dt[0]);
+        mypc->DepositCurrent(current_fp, dt[0], current_relative_time);
     }
 
     // TODO: Perhaps add flag here for when using temperature accumulation in Hybrid
@@ -422,6 +422,88 @@ void WarpX::HybridPICDepositRhoAndJ ()
     }
 }
 
+void WarpX::HybridPICInitializeFields ()
+{
+    // On a fresh start the particles are loaded synchronized, at (x^0, u^0),
+    // and nothing has been deposited yet. Set up the hybrid-PIC state at
+    // t=0 now, before the first diagnostic output and before the explicit
+    // scheme pushes the momenta back by half a step: that back push must see
+    // the Ohm's-law E^0 and the full B^0 (including the split external
+    // field), or it misses the impulse q E^0 dt/2 and the rotation in the
+    // external field. This mirrors the end of HybridPICEvolveFields.
+
+    using ablastr::fields::Direction;
+    using warpx::fields::FieldType;
+
+    WARPX_ALWAYS_ASSERT_WITH_MESSAGE(
+        finest_level == 0,
+        "Ohm's law E-solve only works with a single level.");
+
+    // rho^0 and J_i^0 (current at the particle positions, relative time 0)
+    HybridPICDepositRhoAndJ(0._rt);
+
+    // Pe^0 from the closure; with the energy equation this also seeds T_e,
+    // on the floored density as in HybridPICInitializeRhoJandB.
+    m_hybrid_pic_model->CalculateElectronPressure(
+        m_hybrid_pic_model->m_solve_electron_energy_equation);
+
+    // Stage the split external fields at t=0. As at the end of each step,
+    // the E-solve below works on the plasma part of B (Bfield_fp without
+    // the external field); the external fields are added after it.
+    const bool add_external_fields = m_hybrid_pic_model->m_add_external_fields;
+    if (add_external_fields) {
+        m_hybrid_pic_model->m_external_vector_potential->UpdateHybridExternalFields(
+            gett_new(0),
+            0.5_rt*dt[0]);
+    }
+
+    // The plasma current is computed from curl(B), so the guard cells of
+    // the initial B must be filled first.
+    FillBoundaryB(guard_cells.ng_alloc_EB);
+
+    // Solve Ohm's law for E^0, in the same sequence as at the end of a step
+    m_hybrid_pic_model->GetCurrentExternal();
+    m_hybrid_pic_model->CalculatePlasmaCurrent(
+        m_fields.get_mr_levels_alldirs(FieldType::Bfield_fp, finest_level),
+        m_eb_update_E_fp);
+    if (m_hybrid_pic_model->m_need_fluid_velocities) {
+        m_hybrid_pic_model->CalculateElectronFluidVelocity();
+        m_hybrid_pic_model->CalculateIonFluidVelocity();
+    }
+    if (m_hybrid_pic_model->m_has_per_species_eta) {
+        m_hybrid_pic_model->ComputeResistiveOverlay();
+    }
+    m_hybrid_pic_model->HybridPICSolveE(
+        m_fields.get_mr_levels_alldirs(FieldType::Efield_fp, finest_level),
+        m_fields.get_mr_levels_alldirs(FieldType::current_fp, finest_level),
+        m_fields.get_mr_levels_alldirs(FieldType::Bfield_fp, finest_level),
+        m_fields.get_mr_levels(FieldType::rho_fp, finest_level),
+        m_eb_update_E_fp, false);
+    FillBoundaryE(guard_cells.ng_FieldSolver, WarpX::sync_nodal_points);
+
+    // Add the split external fields to the total fields, once per run
+    if (add_external_fields) {
+        for (int lev = 0; lev <= finest_level; ++lev) {
+            for (int idim = 0; idim < 3; ++idim) {
+                WARPX_ALWAYS_ASSERT_WITH_MESSAGE(
+                    m_fields.get(FieldType::hybrid_B_fp_external, Direction{idim}, lev)->is_finite(),
+                    "Non-finite value detected in external B-field at t=0."
+                );
+                MultiFab::Add(
+                    *m_fields.get(FieldType::Bfield_fp, Direction{idim}, lev),
+                    *m_fields.get(FieldType::hybrid_B_fp_external, Direction{idim}, lev),
+                    0, 0, 1,
+                    m_fields.get(FieldType::Bfield_fp, Direction{idim}, lev)->nGrowVect());
+                MultiFab::Add(
+                    *m_fields.get(FieldType::Efield_fp, Direction{idim}, lev),
+                    *m_fields.get(FieldType::hybrid_E_fp_external, Direction{idim}, lev),
+                    0, 0, 1,
+                    m_fields.get(FieldType::Efield_fp, Direction{idim}, lev)->nGrowVect());
+            }
+        }
+    }
+}
+
 void WarpX::HybridPICInitializeRhoJandB ()
 {
     // The Ohm's law solver requires two timesteps' values for the charge
@@ -441,12 +523,12 @@ void WarpX::HybridPICInitializeRhoJandB ()
     // the below-n_floor branch of the Ohm's-law E-solve on top of the full
     // mid-run curl(B), which is catastrophically stiff (or, with the vacuum
     // treatment, silently wrong physics for one step).
-    HybridPICDepositRhoAndJ();
+    HybridPICDepositRhoAndJ(-0.5_rt*dt[0]);
 
     // Fill the electron pressure using the freshly deposited rho. On a fresh
-    // start this seeds Pe^0 for the first step's B-substep E-solves (the
-    // iteration-0 diagnostics were already written at the end of InitData,
-    // before this runs); on restart it restores Pe(rho^n), which is not
+    // start HybridPICInitializeFields already filled Pe^0 from the same
+    // rho^0 (the positions have not moved), so this recomputes the same
+    // values; on restart it restores Pe(rho^n), which is not
     // checkpointed and would otherwise be zero for the whole first restarted
     // step. From the first step onward, HybridPICEvolveFields refreshes Pe
     // right after each deposition (via the closure, or via the QDSMC entropy
@@ -496,41 +578,10 @@ void WarpX::HybridPICInitializeRhoJandB ()
         m_hybrid_pic_model->CalculateElectronPressure(energy_eq);
     }
 
-    // Handle field splitting for the hybrid field push: stage the external
-    // fields and add their contribution to the total field once, at the
-    // true start of the run. This entry point executes at the first step
-    // of EVERY Evolve() call, and beyond the first entry Bfield_fp already
-    // carries the external contribution (segmented stepping through
-    // repeated sim.step() calls re-enters here mid-run) -- adding it again
-    // double-counts the external field on every re-entry. On restart the
-    // checkpointed fields likewise already contain it.
-    if (restart_chkfile.empty() && istep[0] == 0) {
-        if (m_hybrid_pic_model->m_add_external_fields) {
-            // Get the external fields
-            // Currently t_new is what t_old will be when entering the solver since
-            // after initialization the t_old is set to t_new, then t_new is incremented by dt
-            m_hybrid_pic_model->m_external_vector_potential->UpdateHybridExternalFields(
-                gett_new(0),
-                0.5_rt*dt[0]);
-
-            // If using split fields, add the external field at t=0
-            for (int lev = 0; lev <= finest_level; ++lev) {
-                for (int idim = 0; idim < 3; ++idim) {
-                    // Check to make sure field only contains numeric values
-                    WARPX_ALWAYS_ASSERT_WITH_MESSAGE(
-                        m_fields.get(FieldType::hybrid_B_fp_external, Direction{idim}, lev)->is_finite(),
-                        "Non-finite value detected in external B-field at t=0."
-                    );
-
-                    MultiFab::Add(
-                        *m_fields.get(FieldType::Bfield_fp, Direction{idim}, lev),
-                        *m_fields.get(FieldType::hybrid_B_fp_external, Direction{idim}, lev),
-                        0, 0, 1,
-                        m_fields.get(FieldType::Bfield_fp, Direction{idim}, lev)->nGrowVect());
-                }
-            }
-        }
-    }
+    // The split external fields were added to the total fields once, at
+    // the start of the run, by HybridPICInitializeFields (on restart the
+    // checkpointed fields already contain them). This entry point runs at
+    // the first step of every Evolve() call, so it must not add them again.
 
     // Copy the rho_fp values to rho_fp_temp and the current_fp values to
     // current_fp_temp, since the "temp" multifabs are meant to store the
