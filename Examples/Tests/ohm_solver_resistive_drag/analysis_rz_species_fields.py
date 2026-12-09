@@ -11,7 +11,10 @@ u_drift = 1.0e5
 v_drift = u_drift / np.sqrt(1.0 + (u_drift / c) ** 2)
 
 ts = OpenPMDTimeSeries("diags/field_diags")
-iteration = ts.iterations[-1]
+# Check the deposits at step 0, where all ions still move at exactly v_drift
+# and rho and J are deposited at the same particle positions. After a step,
+# the Ohm's-law E-field (e.g. near the axis) has moved the ions.
+iteration = 0
 
 
 # openPMD-viewer returns RZ fields on the full plane, -r_max..r_max.
