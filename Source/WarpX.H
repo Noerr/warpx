@@ -500,6 +500,16 @@ public:
     void HybridPICEvolveFields ();
 
     /**
+     * \brief Hybrid-PIC initial field setup, on a fresh start.
+     * Fills rho, the ion current, the electron pressure and the Ohm's-law
+     * E-field at t=0 from the loaded (synchronized) particles, and adds the
+     * split external fields. Called before the first diagnostic output and
+     * before the momenta are pushed back by half a step, so that both see
+     * the initial state of the model.
+     */
+    void HybridPICInitializeFields ();
+
+    /**
      * \brief Hybrid-PIC initial deposition function.
      * The hybrid-PIC algorithm uses the charge and current density from both
      * the current and previous step when updating the fields. This function
@@ -513,8 +523,12 @@ public:
      * Helper function to contain all the needed logic to deposit charge and
      * current densities for use in the Ohm's law solver. The deposition is
      * done into the ``rho_fp`` and ``current_fp`` multifabs.
+     *
+     * \param[in] current_relative_time time, relative to the particle
+     *            positions, at which the current is deposited
+     *            (-dt/2 during the typical time advance loop)
      */
-    void HybridPICDepositRhoAndJ ();
+    void HybridPICDepositRhoAndJ (amrex::Real current_relative_time);
 
     /** apply QED correction on electric field
      *

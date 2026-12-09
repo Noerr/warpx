@@ -1,0 +1,24 @@
+{
+  "ions": {
+    "particle_momentum_x": 6.138880958054696e-21,
+    "particle_momentum_y": 0.0,
+    "particle_momentum_z": 2.053703286454007e-18,
+    "particle_position_x": 256.0,
+    "particle_position_y": 0.0,
+    "particle_position_z": 256.0,
+    "particle_weight": 1e+19
+  },
+  "lev=0": {
+    "Bx": 0.0,
+    "By": 511.99999999998886,
+    "Bz": 0.0,
+    "Ex": 148704370.98080638,
+    "Ey": 0.0,
+    "Ez": 157715.25810318568,
+    "Pe": 4101.57218304,
+    "jx": 80377.61461908981,
+    "jy": 0.0,
+    "jz": 122957584.64289938,
+    "rho": 410.1572183039999
+  }
+}
