@@ -658,10 +658,9 @@ void HybridPICModel::InitData (const ablastr::fields::MultiFabRegister& fields)
         m_external_vector_potential->InitData();
     }
 
-    // T_e is deliberately NOT seeded here. It keeps its zero alloc-init value
-    // (so the iter-0 diagnostic dump shows T_e = 0) until the first
-    // WarpX::HybridPICInitializeRhoJandB fills it from the closure on the
-    // deposited density.
+    // T_e is not seeded here: WarpX::HybridPICInitializeFields fills it
+    // from the closure on the deposited initial density (fresh start), and
+    // WarpX::HybridPICInitializeRhoJandB restores or re-seeds it on restart.
 
     // QDSMC: lazy-construct the fictitious-particle container and lay one
     // particle per grid node.

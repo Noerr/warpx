@@ -1,0 +1,53 @@
+# Uniform E x B flow, an exact hybrid-PIC equilibrium: a cold, uniform ion
+# beam drifts with velocity V across a uniform magnetic field, so Ohm's law
+# gives E = -V x B and the ions feel no net force. The flow must stay
+# unchanged, which requires that the initial back half-push of the momenta
+# uses the Ohm's-law E-field at t=0.
+max_step = 20
+warpx.const_dt = 2e-9
+
+amr.n_cell = 16 16
+amr.max_grid_size = 16
+amr.max_level = 0
+
+geometry.dims = 2
+geometry.prob_lo = -0.5 -0.5
+geometry.prob_hi = 0.5 0.5
+boundary.field_lo = periodic periodic
+boundary.field_hi = periodic periodic
+boundary.particle_lo = periodic periodic
+boundary.particle_hi = periodic periodic
+
+algo.maxwell_solver = hybrid
+algo.particle_shape = 1
+algo.current_deposition = direct
+
+hybrid_pic_model.elec_temp = 10
+hybrid_pic_model.n0_ref = 1e19
+hybrid_pic_model.gamma = 1
+hybrid_pic_model.n_floor = 5e17
+hybrid_pic_model.substeps = 20
+
+# B along y (out of the plane), flow along z
+my_constants.B0 = 2.0
+warpx.B_ext_grid_init_style = constant
+warpx.B_external_grid = 0 B0 0
+
+particles.species_names = ions
+ions.charge = q_e
+ions.mass = 4*m_p
+ions.injection_style = NUniformPerCell
+ions.num_particles_per_cell_each_dim = 2 2
+ions.profile = constant
+ions.density = 1e19
+ions.momentum_distribution_type = constant
+ions.ux = 0
+ions.uy = 0
+ions.uz = 1e-3
+
+diagnostics.diags_names = diag1
+diag1.diag_type = Full
+diag1.format = openpmd
+diag1.intervals = 0:1:1, 20:20:1
+diag1.fields_to_plot = Ex Ey Ez Bx By Bz rho jx jy jz Pe
+diag1.write_species = 1
