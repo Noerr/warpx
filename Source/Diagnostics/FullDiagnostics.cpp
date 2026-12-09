@@ -522,7 +522,16 @@ FullDiagnostics::InitializeFieldFunctorsRZopenPMD (int lev)
             // Initialize temperature functor to dump temperature per species
             m_all_field_functors[lev][comp] = std::make_unique<TemperatureFunctor>(lev, m_crse_ratio, m_T_per_species_index[i_T_species]);
             if (update_varnames) {
-                AddRZModesToOutputNames(std::string("T_") + m_all_species_names[m_T_per_species_index[i_T_species]], ncomp);
+                // The temperature has a single component (deposited on the r-z grid, no
+                // azimuthal modes). With one mode, keep the thetaMode name; with more, a
+                // thetaMode name would make the openPMD writer allocate all modes and leave
+                // m >= 1 unwritten, so write a plain r-z field, like P_ and Q_.
+                const std::string T_name = std::string("T_") + m_all_species_names[m_T_per_species_index[i_T_species]];
+                if (ncomp == 1) {
+                    AddRZModesToOutputNames(T_name, 1);
+                } else {
+                    m_varnames.push_back(T_name);
+                }
             }
             i_T_species++;
         } else if ( m_varnames_fields[comp].starts_with("P_") ){
