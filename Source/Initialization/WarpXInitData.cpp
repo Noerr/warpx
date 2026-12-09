@@ -932,6 +932,11 @@ WarpX::InitData ()
         for (int lev = 0; lev <= max_level; ++lev) {
             AddExternalFields(lev);
         }
+        // Hybrid-PIC: rho, ion current, electron pressure and Ohm's-law E at
+        // t=0, before the first diagnostic output and the first particle push
+        if (WarpX::electromagnetic_solver_id == ElectromagneticSolverAlgo::HybridPIC) {
+            HybridPICInitializeFields();
+        }
     }
     else {
         ExecutePythonCallback("afterInitatRestart");
