@@ -70,6 +70,7 @@ void HybridPICModel::ReadParameters ()
 
     utils::parser::queryWithParser(pp_hybrid, "holmstrom_vacuum_region", m_holmstrom_vacuum_region);
     utils::parser::queryWithParser(pp_hybrid, "hall_divide_at_nodes", m_hall_divide_at_nodes);
+    utils::parser::queryWithParser(pp_hybrid, "hall_smooth_band", m_hall_smooth_band);
 
     // edge | node | cell (see VacuumSeamSwitchMode); an unknown value aborts
     // naming the accepted values.

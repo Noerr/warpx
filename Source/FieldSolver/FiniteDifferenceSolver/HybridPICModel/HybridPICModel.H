@@ -584,6 +584,12 @@ public:
      *  varies on the grid scale and drives a grid-scale whistler there. */
     bool m_hall_divide_at_nodes = true;
 
+    /** With m_hall_divide_at_nodes, the smoothed-rho lift of the nodal Hall
+     *  weight is applied in full at or below the density floor and ramped out
+     *  to zero at m_hall_smooth_band times the floor; negative keeps it
+     *  everywhere (the previous behavior). See HallNodalWeight. */
+    amrex::Real m_hall_smooth_band = 4.0;
+
     /** Plasma resistivity */
     std::string m_eta_expression = "0.0";
     std::unique_ptr<amrex::Parser> m_resistivity_parser;

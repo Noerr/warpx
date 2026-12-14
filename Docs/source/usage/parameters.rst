@@ -4400,7 +4400,8 @@ Maxwell solver: kinetic-fluid hybrid
     grid-scale whistler there that only hyper-resistivity holds back. See the
     :ref:`theory section <theory-kinetic-fluid-hybrid-model>` for the multimode Ohm's law.
 
-    With ``true``, the nodal division uses :math:`\max(\rho, \bar\rho)`, where :math:`\bar\rho` is a
+    With ``true``, near the density floor the nodal division uses :math:`\max(\rho, \bar\rho)`
+    (see :pp:param:`hybrid_pic_model.hall_smooth_band`), where :math:`\bar\rho` is a
     1-2-1 average of the nodal :math:`\rho` over the neighboring nodes. This lifts only nodes in a
     local density dip (a node near the density floor next to dense plasma, whose own :math:`\rho`
     would otherwise set the whistler time step limit) and changes smooth profiles at second order
@@ -4408,6 +4409,20 @@ Maxwell solver: kinetic-fluid hybrid
     in the Hall term leaves out the points that the vacuum treatment sets to :math:`E = 0` (as decided
     by :pp:param:`hybrid_pic_model.vacuum_seam_switch_mode`), so that the Hall term does no net work
     on the field across the plasma/vacuum seam.
+
+.. pp:param:: hybrid_pic_model.hall_smooth_band
+    :type: ``float``
+    :default: ``4``
+    :optional:
+
+    With :pp:param:`hybrid_pic_model.hall_divide_at_nodes`, the lift :math:`\max(\bar\rho - \rho, 0)` of
+    the nodal Hall weight is applied in full where :math:`\rho \le \rho_{floor}` and ramped out
+    linearly to zero at ``hall_smooth_band`` :math:`\times\, \rho_{floor}`, so a smooth profile well
+    above the floor is divided by its own :math:`\rho`. On a convex profile the lift is
+    :math:`(\Delta x^2/4)\,\rho''`, an error in the whole Hall term, including the ion-flow part
+    :math:`\boldsymbol{u}_i\times\boldsymbol{B}`, which matters for equilibria with strong ion flow.
+    A negative value keeps the lift everywhere (the behavior before this option); a value
+    :math:`\le 1` keeps it only at or below the floor.
 
 .. pp:param:: hybrid_pic_model.vacuum_seam_switch_mode
     :type: ``edge``, ``node`` or ``cell``

@@ -2334,6 +2334,10 @@ class HybridPICSolver(
         default=None,
         description="Divide the Hall term (J - J_i) x B by rho at the nodes before averaging it to the Yee grid. False restores the legacy ordering (average the numerator, divide by the averaged rho), which is not energy conserving where rho varies on the grid scale. With True, the nodal division uses max(rho, a 1-2-1 average of the neighboring nodal rho), and with holmstrom_vacuum_region the nodal current leaves out the points the vacuum treatment sets to E = 0. (default True)",
     )
+    hall_smooth_band: float | None = Field(
+        default=None,
+        description="With hall_divide_at_nodes, the smoothed-rho lift of the nodal Hall weight is applied in full where rho <= rho_floor and ramped out linearly to zero at hall_smooth_band*rho_floor, so smooth profiles well above the floor are divided by their own rho. Negative keeps the lift everywhere (the behavior before this option). (default 4)",
+    )
     vacuum_seam_switch_mode: Literal["edge", "node", "cell"] | None = Field(
         default=None,
         description='Sampling of the density that decides the vacuum-seam treatment -- the Holmstrom vacuum branch when holmstrom_vacuum_region is True and the density-floor selection of the guarded Hall term otherwise: "edge" (legacy per-component edge average), "node" (endpoint minimum), or "cell" (adjacent-cell minimum -- one decision for all three E components of an index, removing the per-component half-cell decision offsets at the plasma/vacuum seam). Cartesian only. (default "edge")',
@@ -2434,6 +2438,8 @@ class HybridPICSolver(
         pywarpx.hybridpicmodel.holmstrom_vacuum_region = self.holmstrom_vacuum_region
         if self.hall_divide_at_nodes is not None:
             pywarpx.hybridpicmodel.hall_divide_at_nodes = self.hall_divide_at_nodes
+        if self.hall_smooth_band is not None:
+            pywarpx.hybridpicmodel.hall_smooth_band = self.hall_smooth_band
         pywarpx.hybridpicmodel.vacuum_seam_switch_mode = self.vacuum_seam_switch_mode
         pywarpx.hybridpicmodel.__setattr__(
             "Jx_external_grid_function(x,y,z,t)",
