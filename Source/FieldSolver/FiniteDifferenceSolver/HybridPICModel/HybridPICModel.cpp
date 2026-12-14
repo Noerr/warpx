@@ -10,6 +10,7 @@
  */
 
 #include "HybridPICModel.H"
+#include "HybridEBReflectingFold.H"
 #include "HybridPICAzimuthalFT.H"
 
 #include <ablastr/coarsen/sample.H>
@@ -2707,6 +2708,17 @@ void HybridPICModel::AdvanceElectronEnergyQDSMC (amrex::Real const dt) const
         if (m_include_temperature_relaxation || redirect_active) {
             QDSMCApplyIonHeating(lev, dt, redirect_active ? &ion_redirect_E : nullptr,
                                  m_include_temperature_relaxation ? &Ti_dep_by_species : nullptr);
+        }
+
+        // Step 6d: reflecting embedded boundary: the wall is adiabatic (the
+        // markers reflect off it), so T_e has zero normal gradient there.
+        // Fill the conductor band by even reflection, as for the folded
+        // charge density, so that P_e = n_e k_B T_e is even across the wall
+        // and drives no wall-normal grad(P_e).
+        if (warpx::hybrid::UseEBReflectingFold()) {
+            warpx::hybrid::FillEBBandEven(
+                *warpx.m_fields.get(FieldType::hybrid_electron_temperature_fp, lev),
+                *warpx.m_fields.get(FieldType::distance_to_eb, lev), warpx.Geom(lev));
         }
 
         // Step 7: emit P_e = n_e * k_B * T_e for the downstream Ohm's-law

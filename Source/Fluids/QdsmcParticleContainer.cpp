@@ -9,7 +9,10 @@
 
 #include "QdsmcParticleContainer.H"
 
+#include "FieldSolver/FiniteDifferenceSolver/HybridPICModel/HybridEBReflectingFold.H"
+#include "FieldSolver/FiniteDifferenceSolver/HybridPICModel/HybridEBReflectingFold_K.H"
 #include "FieldSolver/FiniteDifferenceSolver/HybridPICModel/HybridPICAzimuthalFT.H"
+#include "Fields.H"
 #include "Particles/Deposition/ChargeDeposition.H"
 #include "Particles/Pusher/GetAndSetPosition.H"
 #include "Utils/TextMsg.H"
@@ -42,6 +45,7 @@
 #include <AMReX_Scan.H>
 #include <AMReX_Utility.H>
 
+#include <algorithm>
 #include <cstdint>
 
 using namespace amrex::literals;
@@ -402,11 +406,20 @@ QdsmcParticleContainer::SetK (int lev,
     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
         is_periodic[d] = warpx.Geom(lev).isPeriodic(d);
     }
+    // Reflecting embedded boundary: markers homed inside the conductor carry
+    // no electrons (the folded charge density fills the conductor band with
+    // mirrored plasma values, which must not be transported into the plasma).
+    bool const eb_wall = warpx::hybrid::UseEBReflectingFold();
+    amrex::MultiFab const* const eb_phi = eb_wall
+        ? warpx.m_fields.get(warpx::fields::FieldType::distance_to_eb, lev) : nullptr;
+    [[maybe_unused]] amrex::Real const eb_tol = 1.e-6_rt * (*std::min_element(dx.begin(), dx.end()));
 
     for (iterator pti(*this, lev); pti.isValid(); ++pti)
     {
         long const np = pti.numParticles();
         auto & attribs = pti.GetStructOfArrays().GetRealData();
+        [[maybe_unused]] amrex::Array4<amrex::Real const> const phi_eb =
+            eb_wall ? eb_phi->const_array(pti) : amrex::Array4<amrex::Real const>{};
 
         amrex::ParticleReal* const AMREX_RESTRICT x_node =
             attribs[QdsmcPIdx::x_node].dataPtr();
@@ -434,6 +447,11 @@ QdsmcParticleContainer::SetK (int lev,
                 int const i = static_cast<int>(std::lround((x_node[ip] - plo[0]) * dxi[0]));
                 int const j = static_cast<int>(std::lround((z_node[ip] - plo[1]) * dxi[1]));
                 int const t = qdsmc_theta_index(theta_node[ip], n_mark);
+                if (eb_wall && phi_eb(i, j, 0) < -eb_tol) {
+                    np_real[ip] = 0._prt;
+                    entropy[ip] = 0._prt;
+                    return;
+                }
                 amrex::Real rho_t = rho_arr(i, j, 0, 0);
                 for (int m = 1; m < nmodes; ++m) {
                     rho_t += rho_arr(i, j, 0, 2*m - 1) * std::cos(m * theta_node[ip])
@@ -451,6 +469,23 @@ QdsmcParticleContainer::SetK (int lev,
 
         amrex::ParallelFor(np, [=] AMREX_GPU_DEVICE (long ip)
         {
+#if defined(WARPX_DIM_3D) || defined(WARPX_DIM_XZ) || defined(WARPX_DIM_RZ)
+            if (eb_wall) {
+                int const ih = static_cast<int>(std::lround((x_node[ip] - plo[0]) * dxi[0]));
+#if defined(WARPX_DIM_3D)
+                int const jh = static_cast<int>(std::lround((y_node[ip] - plo[1]) * dxi[1]));
+                int const kh = static_cast<int>(std::lround((z_node[ip] - plo[2]) * dxi[2]));
+#else
+                int const jh = static_cast<int>(std::lround((z_node[ip] - plo[1]) * dxi[1]));
+                int const kh = 0;
+#endif
+                if (phi_eb(ih, jh, kh) < -eb_tol) {
+                    np_real[ip] = 0._prt;
+                    entropy[ip] = 0._prt;
+                    return;
+                }
+            }
+#endif
             // Carry the extensive electron count N = n_e * node_volume and the
             // matching entropy content K*N. This conserves entropy when a
             // marker moves across RZ nodes with different physical volumes.
@@ -499,10 +534,26 @@ QdsmcParticleContainer::PushX (int lev, amrex::Real dt)
     }
     [[maybe_unused]] int const n_mark = NumThetaMarkers();
 
+    // Reflecting embedded boundary: a marker whose push ends inside the
+    // conductor is reflected specularly through the level set, so no
+    // electron entropy crosses the wall (adiabatic wall, like the clamp at
+    // the domain walls). The level set is read from a ghost-extended copy:
+    // the pushed marker can sit up to a cell outside its tile.
+    bool const eb_wall = warpx::hybrid::UseEBReflectingFold();
+    amrex::MultiFab eb_phi;
+    if (eb_wall) {
+        warpx::hybrid::MakeEBLevelSetScratch(
+            eb_phi, *WarpX::GetInstance().m_fields.get(warpx::fields::FieldType::distance_to_eb, lev),
+            geom);
+    }
+    [[maybe_unused]] auto const dxi_arr = geom.InvCellSizeArray();
+
     for (iterator pti(*this, lev); pti.isValid(); ++pti)
     {
         long const np = pti.numParticles();
         auto & attribs = pti.GetStructOfArrays().GetRealData();
+        [[maybe_unused]] amrex::Array4<amrex::Real const> const phi_eb =
+            eb_wall ? eb_phi.const_array(pti) : amrex::Array4<amrex::Real const>{};
 
 #if defined(WARPX_DIM_RZ)
         if (n_mark > 1) {
@@ -527,9 +578,13 @@ QdsmcParticleContainer::PushX (int lev, amrex::Real dt)
                 amrex::Real const yc = r_home[ip] * std::sin(t_home[ip]) + vy[ip] * dt;
                 amrex::Real const r = std::sqrt(xc*xc + yc*yc);
                 pa_t[ip] = (r > amrex::Real(0)) ? std::atan2(yc, xc) : t_home[ip];
-                pa_r[ip] = amrex::min(r, hi_bnd[0]);
-                amrex::Real const znew = z_home[ip] + vz[ip] * dt;
-                pa_z[ip] = is_periodic[1] ? znew : amrex::Clamp(znew, lo_bnd[1], hi_bnd[1]);
+                // the wall is axisymmetric: reflect in (r, z), theta unchanged
+                warpx::hybrid::eb_kernels::RV xn{r, z_home[ip] + vz[ip] * dt};
+                if (eb_wall) {
+                    warpx::hybrid::eb_kernels::reflect_into_plasma(phi_eb, xn, plo, dx_arr, dxi_arr);
+                }
+                pa_r[ip] = amrex::min(xn[0], hi_bnd[0]);
+                pa_z[ip] = is_periodic[1] ? xn[1] : amrex::Clamp(xn[1], lo_bnd[1], hi_bnd[1]);
             });
             continue;
         }
@@ -577,13 +632,12 @@ QdsmcParticleContainer::PushX (int lev, amrex::Real dt)
             // before a SetK call). They contribute nothing to the deposit.
             if (np_real[ip] <= amrex::Real(0)) { return; }
 
-            // Forward-Euler push of one coordinate by one PIC step, clamped
-            // just inside the domain in non-periodic directions (see the
-            // bound setup above). The caller owns the CFL constraint
-            // |v| dt < dx (at most one cell per step).
-            auto const push_clamp = [&] (amrex::Real x0, amrex::Real v, int d)
+            // Forward-Euler push by one PIC step, reflected off a reflecting
+            // EB, then clamped just inside the domain in non-periodic
+            // directions (see the bound setup above). The caller owns the
+            // CFL constraint |v| dt < dx (at most one cell per step).
+            auto const clamp = [&] (amrex::Real xnew, int d)
             {
-                amrex::Real const xnew = x0 + v * dt;
                 return is_periodic[d] ? xnew
                                       : amrex::Clamp(xnew, lo_bnd[d], hi_bnd[d]);
             };
@@ -592,19 +646,30 @@ QdsmcParticleContainer::PushX (int lev, amrex::Real dt)
             // Axes not represented in the field have no enum slot and are
             // simply not tracked (consistent with field dimensionality).
 #if defined(WARPX_DIM_3D)
-            pa_x[ip] = push_clamp(x_node[ip], vx[ip], 0);
-            pa_y[ip] = push_clamp(y_node[ip], vy[ip], 1);
-            pa_z[ip] = push_clamp(z_node[ip], vz[ip], 2);
+            warpx::hybrid::eb_kernels::RV xn{x_node[ip] + vx[ip] * dt,
+                                              y_node[ip] + vy[ip] * dt,
+                                              z_node[ip] + vz[ip] * dt};
+            if (eb_wall) {
+                warpx::hybrid::eb_kernels::reflect_into_plasma(phi_eb, xn, plo, dx_arr, dxi_arr);
+            }
+            pa_x[ip] = clamp(xn[0], 0);
+            pa_y[ip] = clamp(xn[1], 1);
+            pa_z[ip] = clamp(xn[2], 2);
 #elif defined(WARPX_DIM_XZ) || defined(WARPX_DIM_RZ)
-            pa_x[ip] = push_clamp(x_node[ip], vx[ip], 0);
-            pa_z[ip] = push_clamp(z_node[ip], vz[ip], 1);
+            warpx::hybrid::eb_kernels::RV xn{x_node[ip] + vx[ip] * dt,
+                                              z_node[ip] + vz[ip] * dt};
+            if (eb_wall) {
+                warpx::hybrid::eb_kernels::reflect_into_plasma(phi_eb, xn, plo, dx_arr, dxi_arr);
+            }
+            pa_x[ip] = clamp(xn[0], 0);
+            pa_z[ip] = clamp(xn[1], 1);
 #elif defined(WARPX_DIM_1D_Z)
-            pa_z[ip] = push_clamp(z_node[ip], vz[ip], 0);
+            pa_z[ip] = clamp(z_node[ip] + vz[ip] * dt, 0);
 #else
             // WARPX_DIM_RCYLINDER / WARPX_DIM_RSPHERE: x (= r) is the single
             // tracked position (QDSMC is refused at runtime in these
             // geometries); z is a plain attribute, advanced unclamped.
-            pa_x[ip] = push_clamp(x_node[ip], vx[ip], 0);
+            pa_x[ip] = clamp(x_node[ip] + vx[ip] * dt, 0);
             pa_z[ip] = z_node[ip] + vz[ip] * dt;
 #endif
         });

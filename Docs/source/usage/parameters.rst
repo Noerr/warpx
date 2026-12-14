@@ -4233,6 +4233,10 @@ Maxwell solver: kinetic-fluid hybrid
     closure with the constant reference state :math:`(n_0, T_{e0})`.
     With the multimode RZ solver (``n_rz_azimuthal_modes > 1``) the QDSMC markers are placed on the solver's
     azimuthal samples, and the electron-ion relaxation and the Joule redirect are not yet available.
+    With an embedded boundary and :pp:param:`boundary.particle_eb` = ``Reflecting`` or ``Thermal``, the
+    embedded boundary is an adiabatic wall for the electron energy: QDSMC markers that reach it are
+    reflected specularly, markers homed inside the conductor carry no electrons, and :math:`T_e` is filled
+    into the conductor with zero normal gradient, so that :math:`P_e` is even across the wall.
 
 .. pp:param:: hybrid_pic_model.Te_init_function(x,y,z)
     :type: ``float`` or ``str``

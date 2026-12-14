@@ -46,6 +46,28 @@ namespace warpx::hybrid
         amrex::MultiFab const& distance_to_eb,
         amrex::Geometry const& geom);
 
+    /** \brief Even (zero normal gradient) fill of the conductor band of a
+     *         field: points within two cells inside the embedded boundary are
+     *         set to the field at their mirror point through the level set,
+     *         sampled from plasma-side points only. Ghost cells are refreshed
+     *         afterwards. Used for the folded charge density and for the
+     *         electron temperature of the energy equation.
+     */
+    void FillEBBandEven (
+        amrex::MultiFab& f,
+        amrex::MultiFab const& distance_to_eb,
+        amrex::Geometry const& geom);
+
+    /** \brief Ghost-extended copy of the EB level set (ghosts filled from
+     *         neighbors; unfilled domain-boundary ghosts far on the plasma
+     *         side) for kernels that sample it up to a few cells away from
+     *         their own box, such as the QDSMC marker reflection.
+     */
+    void MakeEBLevelSetScratch (
+        amrex::MultiFab& dst,
+        amrex::MultiFab const& distance_to_eb,
+        amrex::Geometry const& geom);
+
     /** \brief Reflecting-wall fold of a raw (not yet volume-scaled) staggered
      *         current deposit across the embedded boundary.
      *
