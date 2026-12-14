@@ -1272,6 +1272,14 @@ additionally define the electric potential at the embedded boundary with an anal
       the same input used by the domain ``thermal`` particle boundary condition. The same standard
       deviation is used to sample all components.
 
+    With the hybrid-PIC solver (3D, XZ and RZ), ``Reflecting`` and ``Thermal`` also fold the charge
+    and current deposits across the embedded boundary, the counterpart of the domain-boundary fold for
+    reflecting particles: the deposit that the particle shape spreads onto the conductor is returned to
+    the plasma side by image particles mirrored through the level set (charge and tangential current
+    even, normal current odd), and the points within two cells inside the conductor are filled with the
+    mirrored plasma values. The density then stays flat up to the wall, and the normal ion current
+    vanishes there.
+
 .. _param-particle-thermalizer:
 
 Particle thermalizer

@@ -2,6 +2,7 @@
 #include "BoundaryConditions/PEC_Insulator.H"
 #include "BoundaryConditions/PML.H"
 #include "FieldSolver/FiniteDifferenceSolver/FiniteDifferenceSolver.H"
+#include "FieldSolver/FiniteDifferenceSolver/HybridPICModel/HybridEBReflectingFold.H"
 #include "FieldSolver/FiniteDifferenceSolver/HybridPICModel/HybridPICModel.H"
 #include "WarpX_PEC.H"
 
@@ -278,6 +279,13 @@ void WarpX::ApplyRhofieldBoundary (const int lev, MultiFab* rho,
             Geom(lev), lev, patch_type, ref_ratio);
     }
 
+    // Hybrid-PIC with ions reflected at the embedded boundary: fold the
+    // deposit spread onto the conductor back with image charges
+    if (patch_type == PatchType::fine && warpx::hybrid::UseEBReflectingFold()) {
+        warpx::hybrid::ReflectEBDepositScalar(rho_components,
+            *m_fields.get(warpx::fields::FieldType::distance_to_eb, lev), Geom(lev));
+    }
+
     if (::isAnyBoundary<FieldBoundaryType::PEC_Insulator>(field_boundary_lo, field_boundary_hi)) {
         pec_insulator_boundary->ZeroParallelScalarInConductor(&rho_components,
             field_boundary_lo, field_boundary_hi,
@@ -300,6 +308,13 @@ void WarpX::ApplyJfieldBoundary (const int lev, amrex::MultiFab* Jx,
             field_boundary_lo, field_boundary_hi,
             particle_boundary_lo, particle_boundary_hi,
             Geom(lev), lev, patch_type, ref_ratio);
+    }
+
+    // Hybrid-PIC with ions reflected at the embedded boundary: fold the
+    // deposit spread onto the conductor back with image currents
+    if (patch_type == PatchType::fine && warpx::hybrid::UseEBReflectingFold()) {
+        warpx::hybrid::ReflectEBDepositVector(Jx, Jy, Jz,
+            *m_fields.get(warpx::fields::FieldType::distance_to_eb, lev), Geom(lev));
     }
 
     if (::isAnyBoundary<FieldBoundaryType::PEC_Insulator>(field_boundary_lo, field_boundary_hi)) {
