@@ -585,10 +585,13 @@ public:
     bool m_hall_divide_at_nodes = true;
 
     /** With m_hall_divide_at_nodes, the smoothed-rho lift of the nodal Hall
-     *  weight is applied in full at or below the density floor and ramped out
-     *  to zero at m_hall_smooth_band times the floor; negative keeps it
-     *  everywhere (the previous behavior). See HallNodalWeight. */
-    amrex::Real m_hall_smooth_band = 4.0;
+     *  weight is applied in full at or below the density floor and where it
+     *  is at least m_hall_smooth_rel_full times rho, not at all below
+     *  m_hall_smooth_rel_min times rho, linearly in between; a negative
+     *  m_hall_smooth_rel_full keeps it everywhere (the previous behavior).
+     *  See HallNodalWeight. */
+    amrex::Real m_hall_smooth_rel_min = 0.05;
+    amrex::Real m_hall_smooth_rel_full = 0.2;
 
     /** Plasma resistivity */
     std::string m_eta_expression = "0.0";

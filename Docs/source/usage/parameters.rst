@@ -4400,8 +4400,8 @@ Maxwell solver: kinetic-fluid hybrid
     grid-scale whistler there that only hyper-resistivity holds back. See the
     :ref:`theory section <theory-kinetic-fluid-hybrid-model>` for the multimode Ohm's law.
 
-    With ``true``, near the density floor the nodal division uses :math:`\max(\rho, \bar\rho)`
-    (see :pp:param:`hybrid_pic_model.hall_smooth_band`), where :math:`\bar\rho` is a
+    With ``true``, at grid-scale density dips the nodal division uses :math:`\max(\rho, \bar\rho)`
+    (see :pp:param:`hybrid_pic_model.hall_smooth_rel_full`), where :math:`\bar\rho` is a
     1-2-1 average of the nodal :math:`\rho` over the neighboring nodes. This lifts only nodes in a
     local density dip (a node near the density floor next to dense plasma, whose own :math:`\rho`
     would otherwise set the whistler time step limit) and changes smooth profiles at second order
@@ -4410,19 +4410,28 @@ Maxwell solver: kinetic-fluid hybrid
     by :pp:param:`hybrid_pic_model.vacuum_seam_switch_mode`), so that the Hall term does no net work
     on the field across the plasma/vacuum seam.
 
-.. pp:param:: hybrid_pic_model.hall_smooth_band
+.. pp:param:: hybrid_pic_model.hall_smooth_rel_full
     :type: ``float``
-    :default: ``4``
+    :default: ``0.2``
     :optional:
 
-    With :pp:param:`hybrid_pic_model.hall_divide_at_nodes`, the lift :math:`\max(\bar\rho - \rho, 0)` of
-    the nodal Hall weight is applied in full where :math:`\rho \le \rho_{floor}` and ramped out
-    linearly to zero at ``hall_smooth_band`` :math:`\times\, \rho_{floor}`, so a smooth profile well
-    above the floor is divided by its own :math:`\rho`. On a convex profile the lift is
+    With :pp:param:`hybrid_pic_model.hall_divide_at_nodes`, the lift :math:`L = \max(\bar\rho - \rho, 0)` of
+    the nodal Hall weight is applied in full where :math:`L \ge` ``hall_smooth_rel_full`` :math:`\times\,\rho`
+    (a grid-scale density dip, such as a partly filled node at a plasma/vacuum seam) or where
+    :math:`\rho \le \rho_{floor}`, not at all where :math:`L <` :pp:param:`hybrid_pic_model.hall_smooth_rel_min`
+    :math:`\times\,\rho`, and with a linear ramp in between. On a smooth convex profile the lift is
     :math:`(\Delta x^2/4)\,\rho''`, an error in the whole Hall term, including the ion-flow part
-    :math:`\boldsymbol{u}_i\times\boldsymbol{B}`, which matters for equilibria with strong ion flow.
-    A negative value keeps the lift everywhere (the behavior before this option); a value
-    :math:`\le 1` keeps it only at or below the floor.
+    :math:`\boldsymbol{u}_i\times\boldsymbol{B}`, which matters for equilibria with strong ion flow; such
+    profiles are divided by their own :math:`\rho`. A negative value keeps the lift everywhere (the
+    behavior before these options).
+
+.. pp:param:: hybrid_pic_model.hall_smooth_rel_min
+    :type: ``float``
+    :default: ``0.05``
+    :optional:
+
+    Lower end of the lift ramp; see :pp:param:`hybrid_pic_model.hall_smooth_rel_full`. Must satisfy
+    ``0 <= hall_smooth_rel_min < hall_smooth_rel_full`` unless ``hall_smooth_rel_full`` is negative.
 
 .. pp:param:: hybrid_pic_model.vacuum_seam_switch_mode
     :type: ``edge``, ``node`` or ``cell``

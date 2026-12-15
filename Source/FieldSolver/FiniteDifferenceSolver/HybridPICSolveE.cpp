@@ -64,23 +64,26 @@ namespace
 
     /** Nodal Hall weight rho_w (the Hall term is divided by rho_w) for
      *  hybrid_pic_model.hall_divide_at_nodes. rho_s is the 1-2-1 smoothed
-     *  nodal rho. The lift max(rho_s - rho, 0) is kept in full at or below
-     *  the density floor, where a near-floor node next to dense plasma would
-     *  otherwise set the whistler time step limit, and is ramped out linearly
-     *  to zero at band*rho_floor, so a smooth profile well above the floor is
-     *  divided by its own rho (the lift there is (dx^2/4) rho'' on a convex
-     *  profile, an O(dx^2) error in the whole Hall term including u_i x B).
-     *  band < 0 keeps the lift everywhere (the previous behavior); band <= 1
-     *  keeps it only at or below the floor. */
+     *  nodal rho and lift = max(rho_s - rho, 0). The lift is kept in full at
+     *  or below the density floor and where it is large relative to rho,
+     *  lift >= rel_full*rho: a node in a grid-scale density dip (a partly
+     *  filled node at a plasma/vacuum seam, or a near-floor node next to dense
+     *  plasma) that would otherwise set the whistler time step limit. It is
+     *  dropped where lift < rel_min*rho, ramping linearly in between, so a
+     *  smooth profile is divided by its own rho: there the lift is
+     *  (dx^2/4) rho'' on a convex profile, an O(dx^2) error in the whole Hall
+     *  term including u_i x B (about 0.6% at the Bennett radius with 13 cells
+     *  per radius). rel_full < 0 keeps the lift everywhere (the previous
+     *  behavior). */
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
-    amrex::Real HallNodalWeight (amrex::Real rho, amrex::Real rho_s,
-                                 amrex::Real rho_floor, amrex::Real band)
+    amrex::Real HallNodalWeight (amrex::Real rho, amrex::Real rho_s, amrex::Real rho_floor,
+                                 amrex::Real rel_min, amrex::Real rel_full)
     {
         using namespace amrex::literals;
         const amrex::Real lift = amrex::max(rho_s - rho, 0._rt);
-        if (band < 0._rt || rho <= rho_floor) { return rho + lift; }
-        if (band <= 1._rt || rho >= band*rho_floor) { return rho; }
-        return rho + lift * (band*rho_floor - rho) / ((band - 1._rt)*rho_floor);
+        if (rel_full < 0._rt || rho <= rho_floor || lift >= rel_full*rho) { return rho + lift; }
+        if (lift <= rel_min*rho) { return rho; }
+        return rho + lift * (lift - rel_min*rho) / ((rel_full - rel_min)*rho);
     }
 
     /** Nodal average of a Yee-staggered current component in which the points
@@ -699,7 +702,8 @@ void FiniteDifferenceSolver::HybridPICSolveECylindrical (
 
     const bool holmstrom_vacuum_region = hybrid_model->m_holmstrom_vacuum_region;
     const bool hall_div_nodes = hybrid_model->m_hall_divide_at_nodes;
-    const amrex::Real hall_smooth_band = hybrid_model->m_hall_smooth_band;
+    const amrex::Real hall_smooth_rel_min = hybrid_model->m_hall_smooth_rel_min;
+    const amrex::Real hall_smooth_rel_full = hybrid_model->m_hall_smooth_rel_full;
     const bool hall_mask_vacuum = hall_div_nodes && holmstrom_vacuum_region;
 
     auto & warpx = WarpX::GetInstance();
@@ -849,7 +853,7 @@ void FiniteDifferenceSolver::HybridPICSolveECylindrical (
             if (hall_div_nodes) {
                 const Real rho_node = rho(i, j, 0);
                 const Real rho_w = HallNodalWeight(rho_node,
-                    SmoothedNodalRho(rho, i, j, 0, 0, ir_lo, ir_hi), rho_floor, hall_smooth_band);
+                    SmoothedNodalRho(rho, i, j, 0, 0, ir_lo, ir_hi), rho_floor, hall_smooth_rel_min, hall_smooth_rel_full);
                 const Real inv_rho = (rho_node < rho_floor && holmstrom_vacuum_region) ?
                     0._rt : 1._rt / std::max(rho_w, rho_floor);
                 enE_nodal(i, j, 0, 0) *= inv_rho;
@@ -1213,7 +1217,8 @@ void FiniteDifferenceSolver::HybridPICSolveECylindricalMultiMode (
     const bool include_hyper_resistivity_term = hybrid_model->m_include_hyper_resistivity_term;
     const bool holmstrom_vacuum_region = hybrid_model->m_holmstrom_vacuum_region;
     const bool hall_div_nodes = hybrid_model->m_hall_divide_at_nodes;
-    const amrex::Real hall_smooth_band = hybrid_model->m_hall_smooth_band;
+    const amrex::Real hall_smooth_rel_min = hybrid_model->m_hall_smooth_rel_min;
+    const amrex::Real hall_smooth_rel_full = hybrid_model->m_hall_smooth_rel_full;
     const bool hall_mask_vacuum = hall_div_nodes && holmstrom_vacuum_region;
     // Radial node range of the domain, for the smoothed nodal Hall weight
     const int ir_lo = WarpX::GetInstance().Geom(lev).Domain().smallEnd(0);
@@ -1364,7 +1369,7 @@ void FiniteDifferenceSolver::HybridPICSolveECylindricalMultiMode (
                 }
                 inverse_az_ft(az_tab, rho_m, rho_th);
                 inverse_az_ft(az_tab, rhos_m, rho_w_th);
-                for (int t = 0; t < n_theta; ++t) { rho_w_th[t] = HallNodalWeight(rho_th[t], rho_w_th[t], rho_floor, hall_smooth_band); }
+                for (int t = 0; t < n_theta; ++t) { rho_w_th[t] = HallNodalWeight(rho_th[t], rho_w_th[t], rho_floor, hall_smooth_rel_min, hall_smooth_rel_full); }
             }
 
             Real er_th[NT]{}, et_th[NT]{}, ez_th[NT]{};
@@ -1738,7 +1743,8 @@ void FiniteDifferenceSolver::HybridPICSolveECartesian (
 
     const bool holmstrom_vacuum_region = hybrid_model->m_holmstrom_vacuum_region;
     const bool hall_div_nodes = hybrid_model->m_hall_divide_at_nodes;
-    const amrex::Real hall_smooth_band = hybrid_model->m_hall_smooth_band;
+    const amrex::Real hall_smooth_rel_min = hybrid_model->m_hall_smooth_rel_min;
+    const amrex::Real hall_smooth_rel_full = hybrid_model->m_hall_smooth_rel_full;
     // Decision-density sampling for the vacuum seam (VacuumSeamSwitchMode):
     // Edge is the legacy per-component average; Node and Cell give one
     // decision field for all three E components. The decision drives the
@@ -1889,7 +1895,7 @@ void FiniteDifferenceSolver::HybridPICSolveECartesian (
                 const Real rho_node = rho(i, j, k);
                 const Real rho_w = HallNodalWeight(rho_node,
                     SmoothedNodalRho(rho, i, j, k, 0, std::numeric_limits<int>::min(),
-                                     std::numeric_limits<int>::max()), rho_floor, hall_smooth_band);
+                                     std::numeric_limits<int>::max()), rho_floor, hall_smooth_rel_min, hall_smooth_rel_full);
                 const Real inv_rho = (rho_node < rho_floor && holmstrom_vacuum_region) ?
                     0._rt : 1._rt / std::max(rho_w, rho_floor);
                 enE_nodal(i, j, k, 0) *= inv_rho;
