@@ -55,12 +55,18 @@ namespace warpx::embedded_boundary
      * More specifically, this function fills the iMultiFabs in `eb_update`
      * (which have the same indexType as the MultiFabs in `field`) with 1
      * or 0, depending on whether the grid point should be updated or not.
+     *
+     * With `covered_only`, a grid point is skipped only if a neighboring cell
+     * is fully covered: cut cells are then treated as part of the plasma and
+     * the stair-case conductor surface lies on the covered side of the cut
+     * cells (used by the hybrid-PIC solver, whose ions live in the cut cells).
      */
     void MarkUpdateCellsStairCase (
         std::array< std::unique_ptr<amrex::iMultiFab>,3> & eb_update,
         ablastr::fields::VectorField const & field,
         amrex::EBFArrayBoxFactory const & eb_fact,
-        const amrex::Periodicity& periodicity );
+        const amrex::Periodicity& periodicity,
+        bool covered_only = false );
 
     /** \brief Set a flag to indicate on which grid points the E field
      *  should be updated, depending on their position relative to the embedded boundary.

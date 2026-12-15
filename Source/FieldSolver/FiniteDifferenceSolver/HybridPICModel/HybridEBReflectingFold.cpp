@@ -18,6 +18,8 @@
 #include <AMReX_MFIter.H>
 #include <AMReX_REAL.H>
 
+#include <AMReX_ParmParse.H>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -34,6 +36,18 @@ bool warpx::hybrid::UseEBReflectingFold ()
 #else
     return false;
 #endif
+}
+
+bool warpx::hybrid::UseEBCutCellsAsPlasma ()
+{
+    static bool const flag = [] {
+        bool value = false;
+        amrex::ParmParse const pp_hybrid("hybrid_pic_model");
+        pp_hybrid.query("eb_cut_cells_as_plasma", value);
+        return value;
+    }();
+    return flag && WarpX::electromagnetic_solver_id == ElectromagneticSolverAlgo::HybridPIC
+        && EB::enabled();
 }
 
 #if defined(WARPX_DIM_3D) || defined(WARPX_DIM_XZ) || defined(WARPX_DIM_RZ)

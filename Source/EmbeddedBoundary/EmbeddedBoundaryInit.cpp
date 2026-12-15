@@ -127,7 +127,8 @@ web::MarkUpdateCellsStairCase (
     std::array< std::unique_ptr<amrex::iMultiFab>,3> & eb_update,
     ablastr::fields::VectorField const& field,
     amrex::EBFArrayBoxFactory const & eb_fact,
-    const amrex::Periodicity& periodicity )
+    const amrex::Periodicity& periodicity,
+    bool covered_only )
 {
 
     // Extract structures for embedded boundaries
@@ -211,7 +212,9 @@ web::MarkUpdateCellsStairCase (
                                 // If one of the neighboring is either partially or fully covered
                                 // (i.e. if they are not regular cells), do not update field
                                 // (`isRegular` returns `false` if the cell is either partially or fully covered.)
-                                if ( !flag(i_cell, j_cell, k_cell).isRegular() ) {
+                                // With `covered_only`, only fully covered neighbors stop the update.
+                                if ( covered_only ? flag(i_cell, j_cell, k_cell).isCovered()
+                                                  : !flag(i_cell, j_cell, k_cell).isRegular() ) {
                                     eb_update_flag = 0;
                                 }
                             }

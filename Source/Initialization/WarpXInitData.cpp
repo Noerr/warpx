@@ -23,6 +23,7 @@
 #include "Fields.H"
 #include "FieldSolver/ElectrostaticSolvers/ElectrostaticSolver.H"
 #include "FieldSolver/FiniteDifferenceSolver/MacroscopicProperties/MacroscopicProperties.H"
+#include "FieldSolver/FiniteDifferenceSolver/HybridPICModel/HybridEBReflectingFold.H"
 #include "FieldSolver/FiniteDifferenceSolver/HybridPICModel/HybridPICModel.H"
 #include "FieldSolver/ImplicitSolvers/ImplicitSolver.H"
 #include "Filter/BilinearFilter.H"
@@ -1678,14 +1679,15 @@ void WarpX::InitializeEBGridData (int lev)
 
             // Mark on which grid points E and B should be updated (stair-case approximation),
             // on the fine patch of this level.
+            bool const cut_cells_as_plasma = warpx::hybrid::UseEBCutCellsAsPlasma();
             warpx::embedded_boundary::MarkUpdateCellsStairCase(
                 m_eb_update_E_fp[lev],
                 m_fields.get_alldirs(FieldType::Efield_fp, lev),
-                eb_fact, Geom(lev).periodicity() );
+                eb_fact, Geom(lev).periodicity(), cut_cells_as_plasma );
             warpx::embedded_boundary::MarkUpdateCellsStairCase(
                 m_eb_update_B_fp[lev],
                 m_fields.get_alldirs(FieldType::Bfield_fp, lev),
-                eb_fact, Geom(lev).periodicity() );
+                eb_fact, Geom(lev).periodicity(), cut_cells_as_plasma );
 
             // The coarse-patch fields (Efield_cp/Bfield_cp) live on a coarsened grid, so they
             // need their own EB flags, computed from an EB factory at the coarse-patch resolution.

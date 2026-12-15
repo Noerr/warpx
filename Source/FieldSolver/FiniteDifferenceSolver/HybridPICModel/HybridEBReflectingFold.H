@@ -19,6 +19,15 @@ namespace warpx::hybrid
      */
     [[nodiscard]] bool UseEBReflectingFold ();
 
+    /** \brief Whether the stair-case E/B update masks treat cut cells as plasma
+     *         (hybrid_pic_model.eb_cut_cells_as_plasma, default false): the ions
+     *         are reflected at the true surface, so they occupy the cut cells, and
+     *         the field solve must not treat those cells as conductor (where E = 0
+     *         would leave the ions there without the E_r that balances u x B).
+     *         The stair-case conductor surface then lies on the covered side.
+     */
+    [[nodiscard]] bool UseEBCutCellsAsPlasma ();
+
     /** \brief Reflecting-wall fold of a raw (not yet volume-scaled) nodal
      *         charge deposit across the embedded boundary.
      *
