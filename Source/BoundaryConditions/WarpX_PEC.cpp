@@ -14,6 +14,7 @@
 #include <AMReX_IntVect.H>
 #include <AMReX_MFIter.H>
 #include <AMReX_MultiFab.H>
+#include <AMReX_ParmParse.H>
 #include <AMReX_REAL.H>
 #include <AMReX_SPACE.H>
 
@@ -22,6 +23,29 @@ using namespace amrex::literals;
 
 namespace
 {
+    /**
+     * \brief Sides flagged by boundary.inflow_deposit_lo / boundary.inflow_deposit_hi
+     *        (one 0/1 per direction) are inflow boundaries: the plasma continues outside
+     *        the domain, so the deposit spread into the guard cells is folded back and the
+     *        guard cells are refilled with even parity for rho and for every J component
+     *        (including the normal one, which carries the inflow through the boundary).
+     *        Only meaningful on sides that are otherwise reflective (e.g. pec_insulator).
+     */
+    amrex::GpuArray<amrex::GpuArray<int,2>,AMREX_SPACEDIM> InflowDepositSides ()
+    {
+        static bool initialized = false;
+        static amrex::GpuArray<amrex::GpuArray<int,2>,AMREX_SPACEDIM> sides{};
+        if (!initialized) {
+            const amrex::ParmParse pp_boundary("boundary");
+            for (int iside = 0; iside < 2; ++iside) {
+                std::vector<int> flags(AMREX_SPACEDIM, 0);
+                pp_boundary.queryarr(iside == 0 ? "inflow_deposit_lo" : "inflow_deposit_hi", flags);
+                for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) { sides[idim][iside] = flags[idim]; }
+            }
+            initialized = true;
+        }
+        return sides;
+    }
     /**
      * \brief Calculates the number of grid points the given index is pass the
      *        domain boundary i.e. a value of +1 means the current cell is
@@ -709,6 +733,7 @@ PEC::ApplyReflectiveBoundarytoRhofield (
     const amrex::IntVect Ng = rho->nGrowVect();
 
     // Declare and assign GpuArrays before ifdef AMREX_USE_OMP
+    const auto inflow = InflowDepositSides();
     amrex::GpuArray<GpuArray<int,2>,AMREX_SPACEDIM> is_reflective;
     amrex::GpuArray<GpuArray<Real,2>,AMREX_SPACEDIM> psign;
     amrex::GpuArray<GpuArray<int,2>,AMREX_SPACEDIM> mirrorfac;
@@ -740,6 +765,11 @@ PEC::ApplyReflectiveBoundarytoRhofield (
                        ||  (particle_boundary_hi[idim] == ParticleBoundaryType::Thermal)
                        ||  (field_boundary_hi[idim] == FieldBoundaryType::PMC) )
                            ? 1._rt : -1._rt;
+
+        // Inflow sides: even parity (the plasma continues outside the domain)
+        for (int iside = 0; iside < 2; ++iside) {
+            if (inflow[idim][iside]) { psign[idim][iside] = 1._rt; }
+        }
 
         // Set the mirror index offset on lo and hi sides
         mirrorfac[idim][0] = 2*domain_lo[idim] - (1 - rho_nodal[idim]);
@@ -886,6 +916,7 @@ PEC::ApplyReflectiveBoundarytoJfield (
 
     // Declare and assign GpuArrays before ifdef AMREX_USE_OMP
     bool is_tangent_to_bndy;
+    const auto inflow = InflowDepositSides();
     amrex::GpuArray<GpuArray<int,2>,AMREX_SPACEDIM> is_reflective;
     amrex::GpuArray<GpuArray<GpuArray<Real,2>,3>,AMREX_SPACEDIM> psign;
     amrex::GpuArray<GpuArray<GpuArray<int,2>,3>,AMREX_SPACEDIM> mirrorfac;
@@ -935,6 +966,13 @@ PEC::ApplyReflectiveBoundarytoJfield (
                                   ||  (particle_boundary_hi[idim] == ParticleBoundaryType::Thermal)
                                   ||  (field_boundary_hi[idim] == FieldBoundaryType::PMC) )
                                       ? pmc_sign : -pmc_sign;
+        }
+
+        // Inflow sides: even parity for every component, no J-parallel boundary sum
+        for (int iside = 0; iside < 2; ++iside) {
+            if (inflow[idim][iside]) {
+                for (int icomp = 0; icomp < 3; ++icomp) { psign[idim][icomp][iside] = 1._rt; }
+            }
         }
 
         // Set the mirror index offset on lo and hi sides
