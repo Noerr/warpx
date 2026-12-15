@@ -20,6 +20,14 @@
 
 namespace
 {
+    /** Whether a side is flagged as an inflow boundary (boundary.inflow_deposit_lo/hi) */
+    bool IsInflowSide (int idim, int iside)
+    {
+        const amrex::ParmParse pp_boundary("boundary");
+        std::vector<int> flags(AMREX_SPACEDIM, 0);
+        pp_boundary.queryarr(iside == 0 ? "inflow_deposit_lo" : "inflow_deposit_hi", flags);
+        return flags[idim] != 0;
+    }
 
     // \brief Converts the grid indices to spatial coordinates
     //
@@ -239,11 +247,12 @@ namespace
                 } else if (guard_cell) {
                     if (is_insulator_boundary && set_field) {
                         // Location of the next cells inward
+                        // (linear extrapolation from the two cells next to this one, inward)
                         amrex::IntVect ijk_next = ijk_vec;
                         amrex::IntVect ijk_nextp1 = ijk_vec;
-                        ijk_next[idim] = ijk_vec[idim] - ig*iside;
-                        ijk_nextp1[idim] = ijk_next[idim] - ig*iside;
-                        field(ijk_vec, n) = 2._rt*field(ijk_next, n) + field(ijk_nextp1, n);
+                        ijk_next[idim] = ijk_vec[idim] - iside;
+                        ijk_nextp1[idim] = ijk_vec[idim] - 2*iside;
+                        field(ijk_vec, n) = 2._rt*field(ijk_next, n) - field(ijk_nextp1, n);
                     } else {
                         field(ijk_vec, n) = field(ijk_mirror, n);
                     }
@@ -831,7 +840,10 @@ PEC_Insulator::ZeroParallelScalarInConductor (
                     tbox_boundary.setSmall(idim, node_box.bigEnd(idim));
                 }
 
-                bool const set_S = ( (iside == -1) ? m_set_E_lo[idim] : m_set_E_hi[idim]);
+                // A prescribed tangential E zeroes the scalar on the boundary, except on
+                // inflow sides (boundary.inflow_deposit_lo/hi), where plasma crosses it
+                bool const set_S = ( (iside == -1) ? m_set_E_lo[idim] : m_set_E_hi[idim])
+                                   && !::IsInflowSide(idim, iside == -1 ? 0 : 1);
 
                 amrex::ParserExecutor<2> const & area_parser = ( (iside == -1) ? m_area_parsers_lo[idim] : m_area_parsers_hi[idim]);
 
