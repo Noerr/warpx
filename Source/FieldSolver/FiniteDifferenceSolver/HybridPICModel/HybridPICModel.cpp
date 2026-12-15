@@ -70,11 +70,7 @@ void HybridPICModel::ReadParameters ()
 
     utils::parser::queryWithParser(pp_hybrid, "holmstrom_vacuum_region", m_holmstrom_vacuum_region);
     utils::parser::queryWithParser(pp_hybrid, "hall_divide_at_nodes", m_hall_divide_at_nodes);
-    utils::parser::queryWithParser(pp_hybrid, "hall_smooth_rel_min", m_hall_smooth_rel_min);
-    utils::parser::queryWithParser(pp_hybrid, "hall_smooth_rel_full", m_hall_smooth_rel_full);
-    WARPX_ALWAYS_ASSERT_WITH_MESSAGE(
-        m_hall_smooth_rel_full < amrex::Real(0) || (m_hall_smooth_rel_min >= amrex::Real(0) && m_hall_smooth_rel_min < m_hall_smooth_rel_full),
-        "hybrid_pic_model: need 0 <= hall_smooth_rel_min < hall_smooth_rel_full (or hall_smooth_rel_full < 0)");
+    utils::parser::queryWithParser(pp_hybrid, "hall_smooth_delta", m_hall_smooth_delta);
 
     // edge | node | cell (see VacuumSeamSwitchMode); an unknown value aborts
     // naming the accepted values.

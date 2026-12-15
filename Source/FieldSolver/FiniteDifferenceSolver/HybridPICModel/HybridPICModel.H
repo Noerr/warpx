@@ -584,14 +584,10 @@ public:
      *  varies on the grid scale and drives a grid-scale whistler there. */
     bool m_hall_divide_at_nodes = true;
 
-    /** With m_hall_divide_at_nodes, the smoothed-rho lift of the nodal Hall
-     *  weight is applied in full at or below the density floor and where it
-     *  is at least m_hall_smooth_rel_full times rho, not at all below
-     *  m_hall_smooth_rel_min times rho, linearly in between; a negative
-     *  m_hall_smooth_rel_full keeps it everywhere (the previous behavior).
-     *  See HallNodalWeight. */
-    amrex::Real m_hall_smooth_rel_min = 0.05;
-    amrex::Real m_hall_smooth_rel_full = 0.2;
+    /** With m_hall_divide_at_nodes, the nodal Hall weight is
+     *  max(rho, rho_s/(1 + m_hall_smooth_delta)), rho_s the 1-2-1 smoothed
+     *  nodal rho; <= 0 gives max(rho, rho_s). See HallNodalWeight. */
+    amrex::Real m_hall_smooth_delta = 0.1;
 
     /** Plasma resistivity */
     std::string m_eta_expression = "0.0";

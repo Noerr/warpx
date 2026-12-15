@@ -4401,7 +4401,7 @@ Maxwell solver: kinetic-fluid hybrid
     :ref:`theory section <theory-kinetic-fluid-hybrid-model>` for the multimode Ohm's law.
 
     With ``true``, at grid-scale density dips the nodal division uses :math:`\max(\rho, \bar\rho)`
-    (see :pp:param:`hybrid_pic_model.hall_smooth_rel_full`), where :math:`\bar\rho` is a
+    (see :pp:param:`hybrid_pic_model.hall_smooth_delta`), where :math:`\bar\rho` is a
     1-2-1 average of the nodal :math:`\rho` over the neighboring nodes. This lifts only nodes in a
     local density dip (a node near the density floor next to dense plasma, whose own :math:`\rho`
     would otherwise set the whistler time step limit) and changes smooth profiles at second order
@@ -4410,28 +4410,20 @@ Maxwell solver: kinetic-fluid hybrid
     by :pp:param:`hybrid_pic_model.vacuum_seam_switch_mode`), so that the Hall term does no net work
     on the field across the plasma/vacuum seam.
 
-.. pp:param:: hybrid_pic_model.hall_smooth_rel_full
+.. pp:param:: hybrid_pic_model.hall_smooth_delta
     :type: ``float``
-    :default: ``0.2``
+    :default: ``0.1``
     :optional:
 
-    With :pp:param:`hybrid_pic_model.hall_divide_at_nodes`, the lift :math:`L = \max(\bar\rho - \rho, 0)` of
-    the nodal Hall weight is applied in full where :math:`L \ge` ``hall_smooth_rel_full`` :math:`\times\,\rho`
-    (a grid-scale density dip, such as a partly filled node at a plasma/vacuum seam) or where
-    :math:`\rho \le \rho_{floor}`, not at all where :math:`L <` :pp:param:`hybrid_pic_model.hall_smooth_rel_min`
-    :math:`\times\,\rho`, and with a linear ramp in between. On a smooth convex profile the lift is
-    :math:`(\Delta x^2/4)\,\rho''`, an error in the whole Hall term, including the ion-flow part
-    :math:`\boldsymbol{u}_i\times\boldsymbol{B}`, which matters for equilibria with strong ion flow; such
-    profiles are divided by their own :math:`\rho`. A negative value keeps the lift everywhere (the
-    behavior before these options).
-
-.. pp:param:: hybrid_pic_model.hall_smooth_rel_min
-    :type: ``float``
-    :default: ``0.05``
-    :optional:
-
-    Lower end of the lift ramp; see :pp:param:`hybrid_pic_model.hall_smooth_rel_full`. Must satisfy
-    ``0 <= hall_smooth_rel_min < hall_smooth_rel_full`` unless ``hall_smooth_rel_full`` is negative.
+    With :pp:param:`hybrid_pic_model.hall_divide_at_nodes`, the nodal Hall weight is
+    :math:`\max(\rho, \bar\rho/(1+\delta))` with :math:`\delta` = ``hall_smooth_delta``. A node in a
+    grid-scale density dip (a partly filled node at a plasma/vacuum seam, or a near-floor node next to
+    dense plasma) is lifted to nearly :math:`\bar\rho`; a smooth profile, where
+    :math:`\bar\rho - \rho = (\Delta x^2/4)\,\rho''` is below :math:`\delta\,\rho`, is divided by its
+    own :math:`\rho`. That lift is an error in the whole Hall term, including the ion-flow part
+    :math:`\boldsymbol{u}_i\times\boldsymbol{B}`, which matters for equilibria with strong ion flow. The
+    weight is continuous and nondecreasing in :math:`\rho`. A value :math:`\le 0` gives
+    :math:`\max(\rho, \bar\rho)`, the behavior before this option.
 
 .. pp:param:: hybrid_pic_model.vacuum_seam_switch_mode
     :type: ``edge``, ``node`` or ``cell``
