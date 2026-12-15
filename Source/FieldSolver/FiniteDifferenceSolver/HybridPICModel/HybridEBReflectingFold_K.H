@@ -86,7 +86,12 @@ namespace warpx::hybrid::eb_kernels
         return {v, ws};
     }
 
-    /** Level set at x (phi_far where no stencil point is available). */
+    /** Level set at x (phi_far where no stencil point is available). Unfilled
+     *  ghosts (phi_far, outside the domain) are left out of the stencil:
+     *  blending them in puts a spurious ~1e29 gradient normal to the domain
+     *  side, which turns the surface normal of a wall that meets that side,
+     *  and the image of a fluid point next to the wall is then sampled in
+     *  the plasma instead of behind the wall. */
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real phi_at (amrex::Array4<amrex::Real const> const& phi, RV const& x,
                         RV const& plo, RV const& dxi)
@@ -94,7 +99,7 @@ namespace warpx::hybrid::eb_kernels
         using namespace amrex::literals;
         RV const stag0{};
         auto const s = sample(phi, 0, x, stag0, plo, dxi,
-                              [] (int, int, int) { return true; });
+                              [=] (int i, int j, int k) { return phi(i, j, k, 0) < 0.5_rt*phi_far; });
         return s[1] > 0._rt ? s[0]/s[1] : phi_far;
     }
 
