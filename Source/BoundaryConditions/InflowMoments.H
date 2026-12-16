@@ -91,13 +91,15 @@ public:
     void AddJ (std::array<amrex::MultiFab*, 3> const& J,
                amrex::Geometry const& geom, amrex::Real time) const;
 
+    /** Adds moment `which` (0 rho, 1-3 Jx-Jz) to component comp of F.
+     *  (Public: it launches a device lambda.) */
+    void Add (amrex::MultiFab& F, int comp, int which,
+              amrex::Geometry const& geom, amrex::Real time) const;
+
 private:
 
     // [idim][iside]: rho, Jx, Jy, Jz
     std::array<std::array<std::array<std::unique_ptr<amrex::Parser>, 4>, 2>, AMREX_SPACEDIM> m_parsers;
-
-    void Add (amrex::MultiFab& F, int comp, int which,
-              amrex::Geometry const& geom, amrex::Real time) const;
 };
 
 #endif // WARPX_INFLOW_MOMENTS_H_
