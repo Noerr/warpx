@@ -10,6 +10,7 @@
  */
 #include "WarpX.H"
 
+#include "BoundaryConditions/InflowMoments.H"
 #include "BoundaryConditions/PML.H"
 #include "Diagnostics/MultiDiagnostics.H"
 #include "Diagnostics/ReducedDiags/MultiReducedDiags.H"
@@ -941,6 +942,10 @@ void WarpX::FinalizeJOnLevel (int lev, amrex::MultiFab* Jx, amrex::MultiFab* Jy,
     const int glev = (patch_type == PatchType::fine) ? lev : lev - 1;
     ApplyInverseVolumeScalingToCurrentDensity(Jx, Jy, Jz, glev);
 #endif
+    // Prescribed inflow: the deposit of the plasma outside the domain (in A/m^2)
+    if (m_inflow_moments && patch_type == PatchType::fine) {
+        m_inflow_moments->AddJ({Jx, Jy, Jz}, Geom(lev), gett_new(lev));
+    }
 }
 
 void WarpX::FinalizeRho ()
@@ -966,6 +971,11 @@ void WarpX::FinalizeRhoOnLevel (int lev, amrex::MultiFab* rho, PatchType patch_t
     const int glev = (patch_type == PatchType::fine) ? lev : lev - 1;
     ApplyInverseVolumeScalingToChargeDensity(rho, glev, scomp, ncomp);
 #endif
+    // Prescribed inflow: the deposit of the plasma outside the domain (in C/m^3)
+    if (m_inflow_moments && patch_type == PatchType::fine) {
+        m_inflow_moments->AddRho(*rho, scomp, (ncomp < 0) ? rho->nComp() - scomp : ncomp,
+                                 Geom(lev), gett_new(lev));
+    }
 }
 
 void

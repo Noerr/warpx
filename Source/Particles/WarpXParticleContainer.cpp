@@ -9,6 +9,8 @@
  */
 #include "WarpXParticleContainer.H"
 
+#include "BoundaryConditions/InflowMoments.H"
+
 #include "ablastr/particles/DepositCharge.H"
 #include "Deposition/ChargeDeposition.H"
 #include "Deposition/CurrentDeposition.H"
@@ -422,6 +424,77 @@ WarpXParticleContainer::deleteInvalidParticles () {
     }
 }
 
+namespace
+{
+    /** Prescribed-inflow sides (boundary.inflow_moments_lo/hi): the plasma outside the
+     *  domain is deposited from the prescribed moments (InflowMoments), so a particle
+     *  that is outside at the deposit time, position + relative_time*v, must not deposit
+     *  as well. Returns wp, or wmask holding wp with the weights of those particles
+     *  zeroed (in [offset, offset+np_to_deposit)). */
+    WarpXParticleContainer::RealVector const&
+    InflowMaskedWeights (WarpXParIter& pti, WarpXParticleContainer::RealVector const& wp,
+                         amrex::ParticleReal const* uxp, amrex::ParticleReal const* uyp,
+                         amrex::ParticleReal const* uzp,
+                         WarpXParticleContainer::RealVector& wmask,
+                         long const offset, long const np_to_deposit,
+                         amrex::Real const relative_time, int const lev)
+    {
+        using namespace amrex::literals;
+        if (!warpx::inflow::AnyMomentSide() || np_to_deposit == 0) { return wp; }
+        auto const sides = warpx::inflow::MomentSides();
+        amrex::Geometry const& geom = WarpX::GetInstance().Geom(lev);
+        auto const plo = geom.ProbLoArray();
+        auto const phi = geom.ProbHiArray();
+        wmask.resize(wp.size());
+        auto const GetPosition = GetParticlePosition<PIdx>(pti, offset);
+        amrex::ParticleReal const* const w = wp.dataPtr() + offset;
+        amrex::ParticleReal* const wm = wmask.dataPtr() + offset;
+        bool const shift = (relative_time != 0._rt) && uxp && uyp && uzp;
+        amrex::ParticleReal const* const ux = shift ? uxp + offset : nullptr;
+        amrex::ParticleReal const* const uy = shift ? uyp + offset : nullptr;
+        amrex::ParticleReal const* const uz = shift ? uzp + offset : nullptr;
+        amrex::ParallelFor(np_to_deposit, [=] AMREX_GPU_DEVICE (long ip) noexcept
+        {
+            amrex::ParticleReal x, y, z;
+            GetPosition(ip, x, y, z);
+            if (shift) {
+                amrex::ParticleReal const gaminv = 1._prt/std::sqrt(1._prt
+                    + (ux[ip]*ux[ip] + uy[ip]*uy[ip] + uz[ip]*uz[ip])*PhysConst::inv_c2_v<amrex::ParticleReal>);
+                x += relative_time*ux[ip]*gaminv;
+                y += relative_time*uy[ip]*gaminv;
+                z += relative_time*uz[ip]*gaminv;
+            }
+#if defined(WARPX_DIM_3D)
+            amrex::ParticleReal const p[3] = {x, y, z};
+#elif defined(WARPX_DIM_RZ)
+            amrex::ParticleReal const p[2] = {std::sqrt(x*x + y*y), z};
+#elif defined(WARPX_DIM_XZ)
+            amrex::ParticleReal const p[2] = {x, z};
+            amrex::ignore_unused(y);
+#elif defined(WARPX_DIM_RCYLINDER) || defined(WARPX_DIM_RSPHERE)
+            amrex::ParticleReal const p[1] = {std::sqrt(x*x + y*y + z*z)};
+#else
+            amrex::ParticleReal const p[1] = {z};
+            amrex::ignore_unused(x, y);
+#endif
+            bool inside = true;
+            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                if (sides[d][0] && p[d] < plo[d]) { inside = false; }
+                if (sides[d][1] && p[d] > phi[d]) { inside = false; }
+            }
+            wm[ip] = inside ? w[ip] : 0._prt;
+        });
+        return wmask;
+    }
+
+    /** Waits for the deposit kernels before a weight mask goes out of scope */
+    struct SyncOnExit
+    {
+        bool active;
+        ~SyncOnExit () { if (active) { amrex::Gpu::streamSynchronize(); } }
+    };
+}
+
 /* \brief Current Deposition for thread thread_num
  * \param pti         Particle iterator
  * \param wp          Array of particle weights
@@ -448,7 +521,7 @@ WarpXParticleContainer::deleteInvalidParticles () {
  */
 void
 WarpXParticleContainer::DepositCurrent (WarpXParIter& pti,
-                                        RealVector const & wp, RealVector const & uxp,
+                                        RealVector const & wp_in, RealVector const & uxp,
                                         RealVector const & uyp, RealVector const & uzp,
                                         int const * const ion_lev,
                                         amrex::MultiFab * const jx, amrex::MultiFab * const jy, amrex::MultiFab * const jz,
@@ -466,6 +539,12 @@ WarpXParticleContainer::DepositCurrent (WarpXParIter& pti,
 
     // If user decides not to deposit
     if (do_not_deposit) { return; }
+
+    // Prescribed-inflow sides: particles outside the domain at the deposit time do not deposit
+    RealVector wmask;
+    RealVector const & wp = InflowMaskedWeights(pti, wp_in, uxp.dataPtr(), uyp.dataPtr(), uzp.dataPtr(),
+                                                wmask, offset, np_to_deposit, relative_time, lev);
+    SyncOnExit const sync_mask{&wp != &wp_in};
 
     // Number of guard cells for local deposition of J
     const WarpX& warpx = WarpX::GetInstance();
@@ -1563,12 +1642,18 @@ void WarpXParticleContainer::DepositCurrentOnLevel (
  * \param depos_lev   Level on which particles deposit (if buffers are used)
  */
 void
-WarpXParticleContainer::DepositCharge (WarpXParIter& pti, RealVector const& wp,
+WarpXParticleContainer::DepositCharge (WarpXParIter& pti, RealVector const& wp_in,
                                        const int * const ion_lev,
                                        amrex::MultiFab* rho, const int icomp,
                                        const long offset, const long np_to_deposit,
                                        const int thread_num, const int lev, const int depos_lev)
 {
+    // Prescribed-inflow sides: particles outside the domain do not deposit
+    RealVector wmask;
+    RealVector const & wp = InflowMaskedWeights(pti, wp_in, nullptr, nullptr, nullptr,
+                                                wmask, offset, np_to_deposit, 0._rt, lev);
+    SyncOnExit const sync_mask{&wp != &wp_in};
+
     WARPX_ALWAYS_ASSERT_WITH_MESSAGE(
         rho->nComp() >= (icomp + 1) * WarpX::ncomps,
         "Cannot deposit charge in rho component icomp=" + std::to_string(icomp) +

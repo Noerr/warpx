@@ -1,4 +1,5 @@
 #include "BoundaryConditions/PEC_Insulator.H"
+#include "BoundaryConditions/InflowMoments.H"
 #include "Utils/Parser/ParserUtils.H"
 #include "WarpX.H"
 
@@ -20,13 +21,13 @@
 
 namespace
 {
-    /** Whether a side is flagged as an inflow boundary (boundary.inflow_deposit_lo/hi) */
+    /** Whether a side is flagged as an inflow boundary (boundary.inflow_deposit_lo/hi or inflow_moments_lo/hi) */
     bool IsInflowSide (int idim, int iside)
     {
         const amrex::ParmParse pp_boundary("boundary");
         std::vector<int> flags(AMREX_SPACEDIM, 0);
         pp_boundary.queryarr(iside == 0 ? "inflow_deposit_lo" : "inflow_deposit_hi", flags);
-        return flags[idim] != 0;
+        return flags[idim] != 0 || warpx::inflow::MomentSides()[idim][iside] != 0;
     }
 
     // \brief Converts the grid indices to spatial coordinates

@@ -1,4 +1,5 @@
 #include "BoundaryConditions/WarpX_PEC.H"
+#include "BoundaryConditions/InflowMoments.H"
 
 #include <ablastr/warn_manager/WarnManager.H>
 
@@ -734,6 +735,7 @@ PEC::ApplyReflectiveBoundarytoRhofield (
 
     // Declare and assign GpuArrays before ifdef AMREX_USE_OMP
     const auto inflow = InflowDepositSides();
+    const auto inflow_moments = warpx::inflow::MomentSides();
     amrex::GpuArray<GpuArray<int,2>,AMREX_SPACEDIM> is_reflective;
     amrex::GpuArray<GpuArray<Real,2>,AMREX_SPACEDIM> psign;
     amrex::GpuArray<GpuArray<int,2>,AMREX_SPACEDIM> mirrorfac;
@@ -769,6 +771,11 @@ PEC::ApplyReflectiveBoundarytoRhofield (
         // Inflow sides: even parity (the plasma continues outside the domain)
         for (int iside = 0; iside < 2; ++iside) {
             if (inflow[idim][iside]) { psign[idim][iside] = 1._rt; }
+        }
+        // Prescribed-inflow sides: no fold, the outside plasma is added from the
+        // prescribed moments (InflowMoments) instead of mirror images
+        for (int iside = 0; iside < 2; ++iside) {
+            if (inflow_moments[idim][iside]) { is_reflective[idim][iside] = 0; }
         }
 
         // Set the mirror index offset on lo and hi sides
@@ -917,6 +924,7 @@ PEC::ApplyReflectiveBoundarytoJfield (
     // Declare and assign GpuArrays before ifdef AMREX_USE_OMP
     bool is_tangent_to_bndy;
     const auto inflow = InflowDepositSides();
+    const auto inflow_moments = warpx::inflow::MomentSides();
     amrex::GpuArray<GpuArray<int,2>,AMREX_SPACEDIM> is_reflective;
     amrex::GpuArray<GpuArray<GpuArray<Real,2>,3>,AMREX_SPACEDIM> psign;
     amrex::GpuArray<GpuArray<GpuArray<int,2>,3>,AMREX_SPACEDIM> mirrorfac;
@@ -973,6 +981,10 @@ PEC::ApplyReflectiveBoundarytoJfield (
             if (inflow[idim][iside]) {
                 for (int icomp = 0; icomp < 3; ++icomp) { psign[idim][icomp][iside] = 1._rt; }
             }
+        }
+        // Prescribed-inflow sides: no fold (see the scalar version)
+        for (int iside = 0; iside < 2; ++iside) {
+            if (inflow_moments[idim][iside]) { is_reflective[idim][iside] = 0; }
         }
 
         // Set the mirror index offset on lo and hi sides

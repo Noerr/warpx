@@ -12,6 +12,7 @@
 #include "WarpX.H"
 
 #include "BoundaryConditions/FieldBoundaries.H"
+#include "BoundaryConditions/InflowMoments.H"
 #include "BoundaryConditions/PEC_Insulator.H"
 #include "BoundaryConditions/PML.H"
 #include "Diagnostics/MultiDiagnostics.H"
@@ -1974,6 +1975,9 @@ WarpX::ReadParameters ()
 
     // Setup pec_insulator boundary conditions
     pec_insulator_boundary = std::make_unique<PEC_Insulator>();
+
+    // Setup the prescribed plasma inflow for the deposited moments
+    if (warpx::inflow::AnyMomentSide()) { m_inflow_moments = std::make_unique<InflowMoments>(); }
 
     // for slice generation //
     {
