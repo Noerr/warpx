@@ -104,6 +104,15 @@ public:
     void AddJ (std::array<amrex::MultiFab*, 3> const& J,
                amrex::Geometry const& geom, amrex::Real time) const;
 
+    /** Free-outflow sides (boundary.outflow_moments_lo/hi): J is deposited at the
+     *  half step, x - v dt/2, while the particles that left during the previous
+     *  push are already removed, so a slab of width w = u dt/2 inside the side is
+     *  empty in the J deposit (and so is its mirror image). Adds the deposit of
+     *  that slab and its image, with the local J and u = J_n/rho taken a few
+     *  cells inside (zero-gradient). m = 0 only; z sides in 2D only. */
+    void AddOutflowSlab (std::array<amrex::MultiFab*, 3> const& J, amrex::MultiFab const& rho,
+                         amrex::Geometry const& geom, amrex::Real dt) const;
+
     /** Adds moment `which` (0 rho, 1-3 Jx-Jz) to component comp of F.
      *  (Public: it launches a device lambda.) */
     void Add (amrex::MultiFab& F, int comp, int which,

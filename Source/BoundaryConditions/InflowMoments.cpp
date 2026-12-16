@@ -114,6 +114,23 @@ namespace
 
 InflowMoments::InflowMoments ()
 {
+    {
+        auto const out = warpx::inflow::OutflowSides();
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+#if defined(WARPX_DIM_RZ) || defined(WARPX_DIM_XZ)
+            bool const ok = (idim == 1) || (!out[idim][0] && !out[idim][1]);
+#else
+            bool const ok = !out[idim][0] && !out[idim][1];
+#endif
+            WARPX_ALWAYS_ASSERT_WITH_MESSAGE(ok,
+                "boundary.outflow_moments: only z sides in 2D (RZ, XZ) are supported");
+            if (out[idim][0] || out[idim][1]) {
+                int const order = ShapeOrder(idim);
+                WARPX_ALWAYS_ASSERT_WITH_MESSAGE(order >= 1 && order <= 3,
+                    "boundary.outflow_moments: only particle shapes of order 1 to 3 are supported");
+            }
+        }
+    }
     const amrex::ParmParse pp_inflow("inflow");
     auto const sides = warpx::inflow::MomentSides();
     char const* const moment[4] = {"rho", "Jx", "Jy", "Jz"};
@@ -134,6 +151,81 @@ InflowMoments::InflowMoments ()
             }
         }
     }
+}
+
+void
+InflowMoments::AddOutflowSlab (std::array<amrex::MultiFab*, 3> const& J, amrex::MultiFab const& rho,
+                               amrex::Geometry const& geom, amrex::Real dt) const
+{
+    using namespace amrex::literals;
+    auto const sides = warpx::inflow::OutflowSides();
+#if defined(WARPX_DIM_RZ) || defined(WARPX_DIM_XZ)
+    constexpr int iz = 1;
+    for (int iside = 0; iside < 2; ++iside) {
+        if (!sides[iz][iside]) { continue; }
+        int const order = ShapeOrder(iz);
+        amrex::Real const sgn = (iside == 0) ? -1._rt : 1._rt;   // outward along z
+        auto const plo = geom.ProbLoArray();
+        auto const phi = geom.ProbHiArray();
+        auto const dx = geom.CellSizeArray();
+        amrex::Real const xb = (iside == 0) ? plo[iz] : phi[iz];
+        int const nref = 4;   // reference point, cells inside (beyond the shape + slab)
+
+        // u_n = J_z/rho at the reference cell of J_z (node r, cell z) and the two
+        // rho nodes around it, at node-r index i
+        amrex::Box const domc = geom.Domain();
+        int const jz_ref = (iside == 0) ? domc.smallEnd(iz) + nref - 1 : domc.bigEnd(iz) - nref + 1;
+
+        for (int w = 0; w < 3; ++w) {
+            amrex::MultiFab& F = *J[w];
+            amrex::IndexType const ixt = F.ixType();
+            bool const r_nodal = ixt.nodeCentered(0);
+            bool const z_nodal = ixt.nodeCentered(iz);
+            amrex::Real const stagz = z_nodal ? 0._rt : 0.5_rt;
+            amrex::Box dom = amrex::convert(geom.Domain(), ixt);
+            int const j_ref = (iside == 0) ? dom.smallEnd(iz) + nref : dom.bigEnd(iz) - nref;
+            if (iside == 0) { dom.growLo(iz, F.nGrow(iz)); } else { dom.growHi(iz, F.nGrow(iz)); }
+
+            for (amrex::MFIter mfi(F, false); mfi.isValid(); ++mfi) {
+                amrex::Box const bx = mfi.fabbox() & dom;
+                if (!bx.ok()) { continue; }
+                amrex::Box const vbx = mfi.validbox();
+                bool const touches = (iside == 0) ? vbx.smallEnd(iz) == geom.Domain().smallEnd(iz)
+                                                  : vbx.bigEnd(iz) == geom.Domain().bigEnd(iz);
+                if (!touches) { continue; }
+                auto const& arr = F.array(mfi);
+                auto const& jz = J[2]->const_array(mfi);
+                auto const& rh = rho.const_array(mfi);
+                amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+                {
+                    amrex::ignore_unused(k);
+                    amrex::Real const z = plo[iz] + (j + stagz)*dx[iz];
+                    amrex::Real const d = ((iside == 0) ? (z - xb) : (xb - z))/dx[iz];
+                    if (d > nref - 1) { return; }
+                    // local outward speed at node-r index(es) of this point
+                    int const i0 = i;
+                    int const i1 = r_nodal ? i : i + 1;
+                    amrex::Real un = 0._rt; int cnt = 0;
+                    for (int ii = i0; ii <= i1; ++ii) {
+                        if (!jz.contains(ii, jz_ref, 0) || !rh.contains(ii, jz_ref + 1, 0)) { continue; }
+                        amrex::Real const rn = 0.5_rt*(rh(ii, jz_ref, 0, 0) + rh(ii, jz_ref + 1, 0, 0));
+                        if (rn != 0._rt) { un += sgn*jz(ii, jz_ref, 0, 0)/rn; ++cnt; }
+                    }
+                    if (cnt == 0) { return; }
+                    un /= cnt;
+                    amrex::Real const wcells = amrex::min(0.5_rt*dt*amrex::max(un, 0._rt)/dx[iz], 0.9_rt);
+                    if (wcells <= 0._rt) { return; }
+                    amrex::Real const weight = warpx::inflow::OutsideFraction(order, d - wcells)
+                                             - warpx::inflow::OutsideFraction(order, d + wcells);
+                    if (weight <= 0._rt || !arr.contains(i, j_ref, 0)) { return; }
+                    arr(i, j, k, 0) += weight*arr(i, j_ref, 0, 0);
+                });
+            }
+        }
+    }
+#else
+    amrex::ignore_unused(J, rho, geom, dt, sides);
+#endif
 }
 
 void

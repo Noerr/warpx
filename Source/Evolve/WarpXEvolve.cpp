@@ -945,6 +945,11 @@ void WarpX::FinalizeJOnLevel (int lev, amrex::MultiFab* Jx, amrex::MultiFab* Jy,
     // Prescribed inflow: the deposit of the plasma outside the domain (in A/m^2)
     if (m_inflow_moments && patch_type == PatchType::fine) {
         m_inflow_moments->AddJ({Jx, Jy, Jz}, Geom(lev), gett_new(lev));
+        // Free outflow: the slab emptied by the half-step J deposit (needs the finalized rho)
+        if (m_fields.has(warpx::fields::FieldType::rho_fp, lev)) {
+            m_inflow_moments->AddOutflowSlab({Jx, Jy, Jz},
+                *m_fields.get(warpx::fields::FieldType::rho_fp, lev), Geom(lev), getdt(lev));
+        }
     }
 }
 

@@ -1977,7 +1977,7 @@ WarpX::ReadParameters ()
     pec_insulator_boundary = std::make_unique<PEC_Insulator>();
 
     // Setup the prescribed plasma inflow for the deposited moments
-    if (warpx::inflow::AnyMomentSide()) { m_inflow_moments = std::make_unique<InflowMoments>(); }
+    if (warpx::inflow::AnyMaskSide()) { m_inflow_moments = std::make_unique<InflowMoments>(); }
 
     // for slice generation //
     {
