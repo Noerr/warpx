@@ -7,6 +7,7 @@
 #include "HybridEBReflectingFold.H"
 #include "HybridEBReflectingFold_K.H"
 
+#include "BoundaryConditions/InflowMoments.H"
 #include "EmbeddedBoundary/Enabled.H"
 #include "Utils/WarpXAlgorithmSelection.H"
 #include "WarpX.H"
@@ -101,6 +102,45 @@ namespace
 #endif
     }
 
+    using Sides = amrex::GpuArray<amrex::GpuArray<int,2>,AMREX_SPACEDIM>;
+
+    /** Domain sides whose deposit the domain fold already reflects (the test of
+     *  PEC::ApplyReflectiveBoundarytoRhofield/Jfield; prescribed-inflow sides are
+     *  not folded). */
+    Sides DomainFoldSides ()
+    {
+        auto const inflow = warpx::inflow::MomentSides();
+        Sides sides{};
+        for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+            for (int iside = 0; iside < 2; ++iside) {
+                auto const pb = (iside == 0) ? WarpX::particle_boundary_lo[d] : WarpX::particle_boundary_hi[d];
+                auto const fb = (iside == 0) ? WarpX::field_boundary_lo[d] : WarpX::field_boundary_hi[d];
+                bool const folded = pb == ParticleBoundaryType::Reflecting || pb == ParticleBoundaryType::Thermal
+                    || fb == FieldBoundaryType::PMC || fb == FieldBoundaryType::PEC
+                    || fb == FieldBoundaryType::PEC_Insulator;
+                sides[d][iside] = (folded && !inflow[d][iside]) ? 1 : 0;
+            }
+        }
+        return sides;
+    }
+
+    /** Whether the image point xm lies on or across a domain side that the
+     *  domain fold reflects, for a surface parallel to that side (|n_d| > 1/2).
+     *  The domain fold has then already added that image: a surface lying on
+     *  a reflecting domain side would otherwise be folded twice, the node on
+     *  it (its own image, s = 0) counted double. */
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    bool folded_by_domain (RV const& xm, RV const& nv, RV const& plo, RV const& phi,
+                           Sides const& sides, amrex::Real tol)
+    {
+        for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+            if (amrex::Math::abs(nv[d]) <= 0.5_rt) { continue; }
+            if (sides[d][0] && xm[d] < plo[d] + tol) { return true; }
+            if (sides[d][1] && xm[d] > phi[d] - tol) { return true; }
+        }
+        return false;
+    }
+
     /** Component c of the reflected vector R g = g - 2 (g.n) n. */
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real reflect (int c, amrex::Real gx, amrex::Real gy, amrex::Real gz, RV const& nv)
@@ -127,11 +167,13 @@ void warpx::hybrid::ReflectEBDepositScalar (
     ABLASTR_PROFILE("warpx::hybrid::ReflectEBDepositScalar()");
 
     auto const plo = geom.ProbLoArray();
+    auto const phi_hi = geom.ProbHiArray();
     auto const dx = geom.CellSizeArray();
     auto const dxi = geom.InvCellSizeArray();
     amrex::Real const h = *std::max_element(dx.begin(), dx.end());
     amrex::Real const band = band_cells*h;
     amrex::Real const tol = 1.e-6_rt*(*std::min_element(dx.begin(), dx.end()));
+    auto const dom_sides = DomainFoldSides();
     RV const stag = staggering(rho);
     int const ncomp = rho.nComp();
 
@@ -156,6 +198,7 @@ void warpx::hybrid::ReflectEBDepositScalar (
                 RV nv, xm;
                 if (!normal_at(phi, x, plo, dx, dxi, nv)) { return; }
                 if (!mirror(x, s, nv, plo, xm)) { return; }
+                if (folded_by_domain(xm, nv, plo, phi_hi, dom_sides, tol)) { return; }
                 // image charge of a reflected particle: same sign
                 auto const g = sample(src, n, xm, stag, plo, dxi,
                                       [] (int, int, int) { return true; });
@@ -239,6 +282,8 @@ void warpx::hybrid::ReflectEBDepositVector (
 
     std::array<amrex::MultiFab*, 3> const J{Jx, Jy, Jz};
     auto const plo = geom.ProbLoArray();
+    auto const phi_hi = geom.ProbHiArray();
+    auto const dom_sides = DomainFoldSides();
     auto const dx = geom.CellSizeArray();
     auto const dxi = geom.InvCellSizeArray();
     amrex::Real const h = *std::max_element(dx.begin(), dx.end());
@@ -279,6 +324,7 @@ void warpx::hybrid::ReflectEBDepositVector (
                     if (!mirror(x, s, nv, plo, xm)) { return; }
 
                     if (step == 0) {
+                        if (folded_by_domain(xm, nv, plo, phi_hi, dom_sides, tol)) { return; }
                         // image current of a reflected particle, R J(x_m)
                         auto const all = [] (int, int, int) { return true; };
                         amrex::Real const gx = sample(sx, n, xm, stag_x, plo, dxi, all)[0];
