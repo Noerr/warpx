@@ -426,8 +426,9 @@ WarpXParticleContainer::deleteInvalidParticles () {
 
 namespace
 {
-    /** Prescribed-inflow sides (boundary.inflow_moments_lo/hi): the plasma outside the
-     *  domain is deposited from the prescribed moments (InflowMoments), so a particle
+    /** Prescribed-inflow and free-outflow sides (boundary.inflow_moments_lo/hi,
+     *  outflow_moments_lo/hi): the plasma outside the domain is deposited from the
+     *  prescribed moments (InflowMoments) or from mirror images (outflow), so a particle
      *  that is outside at the deposit time, position + relative_time*v, must not deposit
      *  as well. Returns wp, or wmask holding wp with the weights of those particles
      *  zeroed (in [offset, offset+np_to_deposit)). */
@@ -440,8 +441,8 @@ namespace
                          amrex::Real const relative_time, int const lev)
     {
         using namespace amrex::literals;
-        if (!warpx::inflow::AnyMomentSide() || np_to_deposit == 0) { return wp; }
-        auto const sides = warpx::inflow::MomentSides();
+        if (!warpx::inflow::AnyMaskSide() || np_to_deposit == 0) { return wp; }
+        auto const sides = warpx::inflow::MaskSides();
         amrex::Geometry const& geom = WarpX::GetInstance().Geom(lev);
         auto const plo = geom.ProbLoArray();
         auto const phi = geom.ProbHiArray();
@@ -540,7 +541,7 @@ WarpXParticleContainer::DepositCurrent (WarpXParIter& pti,
     // If user decides not to deposit
     if (do_not_deposit) { return; }
 
-    // Prescribed-inflow sides: particles outside the domain at the deposit time do not deposit
+    // Inflow/outflow-moment sides: particles outside the domain at the deposit time do not deposit
     RealVector wmask;
     RealVector const & wp = InflowMaskedWeights(pti, wp_in, uxp.dataPtr(), uyp.dataPtr(), uzp.dataPtr(),
                                                 wmask, offset, np_to_deposit, relative_time, lev);
@@ -1648,7 +1649,7 @@ WarpXParticleContainer::DepositCharge (WarpXParIter& pti, RealVector const& wp_i
                                        const long offset, const long np_to_deposit,
                                        const int thread_num, const int lev, const int depos_lev)
 {
-    // Prescribed-inflow sides: particles outside the domain do not deposit
+    // Inflow/outflow-moment sides: particles outside the domain do not deposit
     RealVector wmask;
     RealVector const & wp = InflowMaskedWeights(pti, wp_in, nullptr, nullptr, nullptr,
                                                 wmask, offset, np_to_deposit, 0._rt, lev);

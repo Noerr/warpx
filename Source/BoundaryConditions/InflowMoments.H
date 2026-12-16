@@ -44,6 +44,19 @@ namespace warpx::inflow
     /** Whether any side is flagged */
     bool AnyMomentSide ();
 
+    /** Sides flagged by boundary.outflow_moments_lo/hi: a free outflow. The plasma
+     *  outside is the zero-gradient continuation of the inside, represented by the
+     *  even (mirror-image) fold of the deposit, so particles that are outside at the
+     *  deposit time (already left, not yet removed) must not deposit as well. */
+    amrex::GpuArray<amrex::GpuArray<int,2>,AMREX_SPACEDIM> OutflowSides ();
+
+    /** Sides where particles outside the domain at the deposit time do not deposit
+     *  (inflow_moments or outflow_moments) */
+    amrex::GpuArray<amrex::GpuArray<int,2>,AMREX_SPACEDIM> MaskSides ();
+
+    /** Whether any side masks the deposit */
+    bool AnyMaskSide ();
+
     /** Fraction of a B-spline particle shape of the given order, centred at
      *  distance d (in cells) inside the domain, that lies outside it. */
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE

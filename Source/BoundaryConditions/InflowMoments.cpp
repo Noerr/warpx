@@ -47,6 +47,41 @@ namespace warpx::inflow
         }
         return false;
     }
+
+    amrex::GpuArray<amrex::GpuArray<int,2>,AMREX_SPACEDIM> OutflowSides ()
+    {
+        static bool initialized = false;
+        static amrex::GpuArray<amrex::GpuArray<int,2>,AMREX_SPACEDIM> sides{};
+        if (!initialized) {
+            const amrex::ParmParse pp_boundary("boundary");
+            for (int iside = 0; iside < 2; ++iside) {
+                std::vector<int> flags(AMREX_SPACEDIM, 0);
+                pp_boundary.queryarr(iside == 0 ? "outflow_moments_lo" : "outflow_moments_hi", flags);
+                for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) { sides[idim][iside] = flags[idim]; }
+            }
+            initialized = true;
+        }
+        return sides;
+    }
+
+    amrex::GpuArray<amrex::GpuArray<int,2>,AMREX_SPACEDIM> MaskSides ()
+    {
+        auto sides = MomentSides();
+        auto const out = OutflowSides();
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            for (int iside = 0; iside < 2; ++iside) { sides[idim][iside] |= out[idim][iside]; }
+        }
+        return sides;
+    }
+
+    bool AnyMaskSide ()
+    {
+        auto const sides = MaskSides();
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            if (sides[idim][0] || sides[idim][1]) { return true; }
+        }
+        return false;
+    }
 }
 
 namespace

@@ -27,7 +27,8 @@ namespace
         const amrex::ParmParse pp_boundary("boundary");
         std::vector<int> flags(AMREX_SPACEDIM, 0);
         pp_boundary.queryarr(iside == 0 ? "inflow_deposit_lo" : "inflow_deposit_hi", flags);
-        return flags[idim] != 0 || warpx::inflow::MomentSides()[idim][iside] != 0;
+        return flags[idim] != 0 || warpx::inflow::MomentSides()[idim][iside] != 0
+            || warpx::inflow::OutflowSides()[idim][iside] != 0;
     }
 
     // \brief Converts the grid indices to spatial coordinates

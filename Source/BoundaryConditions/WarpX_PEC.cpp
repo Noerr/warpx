@@ -43,6 +43,12 @@ namespace
                 pp_boundary.queryarr(iside == 0 ? "inflow_deposit_lo" : "inflow_deposit_hi", flags);
                 for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) { sides[idim][iside] = flags[idim]; }
             }
+            // Free-outflow sides fold the same way (the mirror images are the
+            // zero-gradient continuation of the plasma)
+            auto const out = warpx::inflow::OutflowSides();
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                for (int iside = 0; iside < 2; ++iside) { sides[idim][iside] |= out[idim][iside]; }
+            }
             initialized = true;
         }
         return sides;
