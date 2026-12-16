@@ -113,6 +113,14 @@ public:
     void AddOutflowSlab (std::array<amrex::MultiFab*, 3> const& J, amrex::MultiFab const& rho,
                          amrex::Geometry const& geom, amrex::Real dt) const;
 
+    /** Free-outflow sides: refills the guard points across the side with the
+     *  even mirror of the interior, components [scomp, scomp+ncomp). Called after
+     *  the embedded-boundary fold, which the guard copy made by the domain fold
+     *  predates: without it the guards next to an electrode miss the wall images
+     *  and the boundary node there sees too little density and current. */
+    void MirrorOutflowGuards (amrex::MultiFab& F, int scomp, int ncomp,
+                              amrex::Geometry const& geom) const;
+
     /** Adds moment `which` (0 rho, 1-3 Jx-Jz) to component comp of F.
      *  (Public: it launches a device lambda.) */
     void Add (amrex::MultiFab& F, int comp, int which,

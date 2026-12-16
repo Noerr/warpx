@@ -938,6 +938,10 @@ void WarpX::FinalizeJOnLevel (int lev, amrex::MultiFab* Jx, amrex::MultiFab* Jy,
                               amrex::MultiFab* Jz, PatchType patch_type)
 {
     ApplyJfieldBoundary(lev, Jx, Jy, Jz, patch_type);
+    // Free outflow: guards mirrored again after the embedded-boundary fold
+    if (m_inflow_moments && patch_type == PatchType::fine) {
+        for (auto* Jc : {Jx, Jy, Jz}) { m_inflow_moments->MirrorOutflowGuards(*Jc, 0, Jc->nComp(), Geom(lev)); }
+    }
 #if defined(WARPX_DIM_RZ) || defined(WARPX_DIM_RCYLINDER) || defined(WARPX_DIM_RSPHERE)
     const int glev = (patch_type == PatchType::fine) ? lev : lev - 1;
     ApplyInverseVolumeScalingToCurrentDensity(Jx, Jy, Jz, glev);
@@ -972,6 +976,10 @@ void WarpX::FinalizeRhoOnLevel (int lev, amrex::MultiFab* rho, PatchType patch_t
                                 int scomp, int ncomp)
 {
     ApplyRhofieldBoundary(lev, rho, patch_type, scomp, ncomp);
+    // Free outflow: guards mirrored again after the embedded-boundary fold
+    if (m_inflow_moments && patch_type == PatchType::fine) {
+        m_inflow_moments->MirrorOutflowGuards(*rho, scomp, (ncomp < 0) ? rho->nComp() - scomp : ncomp, Geom(lev));
+    }
 #if defined(WARPX_DIM_RZ) || defined(WARPX_DIM_RCYLINDER) || defined(WARPX_DIM_RSPHERE)
     const int glev = (patch_type == PatchType::fine) ? lev : lev - 1;
     ApplyInverseVolumeScalingToChargeDensity(rho, glev, scomp, ncomp);

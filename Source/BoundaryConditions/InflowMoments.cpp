@@ -229,6 +229,42 @@ InflowMoments::AddOutflowSlab (std::array<amrex::MultiFab*, 3> const& J, amrex::
 }
 
 void
+InflowMoments::MirrorOutflowGuards (amrex::MultiFab& F, int scomp, int ncomp,
+                                    amrex::Geometry const& geom) const
+{
+    auto const sides = warpx::inflow::OutflowSides();
+    amrex::IndexType const ixt = F.ixType();
+    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+        for (int iside = 0; iside < 2; ++iside) {
+            if (!sides[idim][iside]) { continue; }
+            amrex::Box const dom = amrex::convert(geom.Domain(), ixt);
+            bool const nodal = ixt.nodeCentered(idim);
+            // mirror index m = mfac - j: about the boundary node (nodal) or face (cell)
+            int const mfac = (iside == 0) ? 2*dom.smallEnd(idim) - (nodal ? 0 : 1)
+                                          : 2*dom.bigEnd(idim) + (nodal ? 0 : 1);
+            for (amrex::MFIter mfi(F, false); mfi.isValid(); ++mfi) {
+                amrex::Box gbx = mfi.fabbox();
+                if (iside == 0) { gbx.setBig(idim, dom.smallEnd(idim) - 1); }
+                else            { gbx.setSmall(idim, dom.bigEnd(idim) + 1); }
+                if (!gbx.ok()) { continue; }
+                auto const& arr = F.array(mfi);
+                amrex::ParallelFor(gbx, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
+                {
+                    amrex::IntVect iv(AMREX_D_DECL(i, j, k));
+                    amrex::IntVect im = iv;
+                    im[idim] = mfac - iv[idim];
+                    int m3[3] = {0, 0, 0};
+                    for (int d = 0; d < AMREX_SPACEDIM; ++d) { m3[d] = im[d]; }
+                    if (arr.contains(m3[0], m3[1], m3[2])) {
+                        arr(iv, scomp + n) = arr(im, scomp + n);
+                    }
+                });
+            }
+        }
+    }
+}
+
+void
 InflowMoments::AddRho (amrex::MultiFab& rho, int scomp, int ncomp,
                        amrex::Geometry const& geom, amrex::Real time) const
 {
