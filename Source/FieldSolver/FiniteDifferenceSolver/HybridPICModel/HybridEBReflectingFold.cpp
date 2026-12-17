@@ -56,29 +56,43 @@ namespace
     /** For each point not updated (mask 0) with updated neighbors (mask 1)
      *  along the in-plane directions: f = base + mean over those neighbors of
      *  scale(neighbor, point) * (src - sub)(neighbor). Reads only updated
-     *  points and writes only non-updated ones. */
+     *  points and writes only non-updated ones. Guard points are included:
+     *  outside the domain the mask is read at the nearest point inside it
+     *  (the masks there are pre-filled 1, so a conductor point in the guard
+     *  layer of an insulator or PEC side would otherwise count as updated,
+     *  and Ampere's surface current on it would reach the Hall term). */
     template <typename Scale>
     void FillFromUpdatedNeighbors (amrex::MultiFab& f, amrex::MultiFab const* sub,
                                    amrex::MultiFab const* base, amrex::iMultiFab const& mask,
-                                   Scale const& scale)
+                                   amrex::Box const& domain_cc, Scale const& scale)
     {
         int const ncomp = f.nComp();
-        for (amrex::MFIter mfi(f, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+        amrex::Box const dom = amrex::convert(domain_cc, mask.ixType());
+        auto const dlo = amrex::lbound(dom);
+        auto const dhi = amrex::ubound(dom);
+        for (amrex::MFIter mfi(f, false); mfi.isValid(); ++mfi) {
             auto const& a = f.array(mfi);
             auto const& m = mask.const_array(mfi);
             bool const has_sub = (sub != nullptr);
             auto const sa = has_sub ? sub->const_array(mfi) : amrex::Array4<amrex::Real const>{};
             auto const ba = (base != nullptr) ? base->const_array(mfi) : amrex::Array4<amrex::Real const>{};
             bool const has_base = (base != nullptr);
-            amrex::ParallelFor(mfi.tilebox(), ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n)
+            auto const mk = [=] AMREX_GPU_DEVICE (int i, int j, int k) {
+                int const ic = amrex::Clamp(i, dlo.x, dhi.x);
+                int const jc = amrex::Clamp(j, dlo.y, dhi.y);
+                int const kc = amrex::Clamp(k, dlo.z, dhi.z);
+                return m.contains(ic, jc, kc) ? m(ic, jc, kc) : 1;
+            };
+            amrex::Box const bx = mfi.growntilebox(f.nGrowVect()) & amrex::grow(mfi.validbox(), f.nGrowVect());
+            amrex::ParallelFor(bx, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n)
             {
-                if (!m.contains(i, j, k) || m(i, j, k) != 0) { return; }
+                if (mk(i, j, k) != 0) { return; }
                 amrex::Real acc = 0._rt; int cnt = 0;
                 for (int d = 0; d < AMREX_SPACEDIM; ++d) {
                     for (int s = -1; s <= 1; s += 2) {
                         int ii = i, jj = j, kk = k;
                         if (d == 0) { ii += s; } else if (d == 1) { jj += s; } else { kk += s; }
-                        if (!m.contains(ii, jj, kk) || m(ii, jj, kk) == 0 || !a.contains(ii, jj, kk)) { continue; }
+                        if (!a.contains(ii, jj, kk) || mk(ii, jj, kk) == 0) { continue; }
                         amrex::Real v = a(ii, jj, kk, n);
                         if (has_sub) { v -= sa(ii, jj, kk, n); }
                         acc += scale(i, ii)*v; ++cnt;
@@ -101,7 +115,7 @@ void warpx::hybrid::EBWallPlasmaCurrent (
     auto const one = [] AMREX_GPU_HOST_DEVICE (int, int) { return 1._rt; };
     for (int c = 0; c < 3; ++c) {
         // J = J_i + (J - J_i)(neighbors): zero-gradient electron current
-        FillFromUpdatedNeighbors(*J[c], Ji[c], Ji[c], *eb_update_E[c], one);
+        FillFromUpdatedNeighbors(*J[c], Ji[c], Ji[c], *eb_update_E[c], geom.Domain(), one);
         J[c]->FillBoundary(geom.periodicity());
     }
 }
@@ -128,7 +142,7 @@ void warpx::hybrid::EBWallExtendB (
 #else
         auto const scale = [] AMREX_GPU_HOST_DEVICE (int, int) { return 1._rt; };
 #endif
-        FillFromUpdatedNeighbors(*B[c], nullptr, nullptr, *eb_update_B[c], scale);
+        FillFromUpdatedNeighbors(*B[c], nullptr, nullptr, *eb_update_B[c], geom.Domain(), scale);
         B[c]->FillBoundary(geom.periodicity());
     }
 }
