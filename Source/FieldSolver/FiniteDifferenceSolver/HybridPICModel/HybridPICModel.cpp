@@ -763,7 +763,7 @@ void HybridPICModel::CalculatePlasmaCurrent (
     ablastr::fields::VectorField current_fp_plasma = warpx.m_fields.get_alldirs(FieldType::hybrid_current_fp_plasma, lev);
     // Conductor walls with B = 0 inside: current-free extension of B into the
     // first conductor layer, for the gather next to the wall
-    if (warpx::hybrid::UseEBWallPlasmaCurrent()) {
+    if (warpx::hybrid::UseEBWallExtendB()) {
         warpx::hybrid::EBWallExtendB({Bfield[0], Bfield[1], Bfield[2]},
                                      warpx.GetEBUpdateBFlag_fp()[lev], warpx.Geom(lev));
     }
@@ -2765,7 +2765,7 @@ void HybridPICModel::BfieldEvolve (
             step, dt_half, lev, subcycling_half, ng, nodal_sync
         );
         // Conductor walls with B = 0 inside: refresh the extension for the gather
-        if (warpx::hybrid::UseEBWallPlasmaCurrent()) {
+        if (warpx::hybrid::UseEBWallExtendB()) {
             warpx::hybrid::EBWallExtendB({Bfield[lev][0], Bfield[lev][1], Bfield[lev][2]},
                                          warpx.GetEBUpdateBFlag_fp()[lev], warpx.Geom(lev));
         }

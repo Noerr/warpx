@@ -24,12 +24,19 @@ namespace warpx::hybrid
     [[nodiscard]] bool UseEBReflectingFold ();
 
     /** \brief Whether the conductor walls (embedded boundaries) take B = 0
-     *  inside with a floating surface current (hybrid_pic_model.eb_wall_plasma_current,
-     *  default false): Ohm's law then uses the plasma-side current on the wall
+     *  inside with a floating surface current (hybrid_pic_model.eb_wall_plasma_current
+     *  = 1, default 0): Ohm's law then uses the plasma-side current on the wall
      *  points (EBWallPlasmaCurrent) and the gather a current-free extension of B
      *  in the first conductor layer (EBWallExtendB). The deck sets B = 0 deeper
      *  in the conductor; Faraday never updates it there (E = 0). */
     [[nodiscard]] bool UseEBWallPlasmaCurrent ();
+
+    /** \brief Whether the gather extension of B into the first conductor layer
+     *  is applied (hybrid_pic_model.eb_wall_plasma_current = 1 or 2; 2 keeps
+     *  B = 0 in the conductor but leaves the wall points of J at 0 in Ohm's law,
+     *  since the zero-gradient electron current of mode 1 drains the wall and
+     *  can drive a grid-scale wall mode). */
+    [[nodiscard]] bool UseEBWallExtendB ();
 
     /** \brief Plasma-side current on the wall points: the J points the
      *  Ampere solve does not update (conductor side of the stair-case surface)

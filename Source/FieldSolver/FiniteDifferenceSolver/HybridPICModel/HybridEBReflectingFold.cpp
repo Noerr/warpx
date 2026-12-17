@@ -39,16 +39,29 @@ bool warpx::hybrid::UseEBReflectingFold ()
 #endif
 }
 
+namespace
+{
+    int EBWallMode ()
+    {
+        static int const mode = [] {
+            int value = 0;
+            amrex::ParmParse const pp_hybrid("hybrid_pic_model");
+            pp_hybrid.query("eb_wall_plasma_current", value);
+            return value;
+        }();
+        return (WarpX::electromagnetic_solver_id == ElectromagneticSolverAlgo::HybridPIC
+                && EB::enabled()) ? mode : 0;
+    }
+}
+
 bool warpx::hybrid::UseEBWallPlasmaCurrent ()
 {
-    static bool const flag = [] {
-        bool value = false;
-        amrex::ParmParse const pp_hybrid("hybrid_pic_model");
-        pp_hybrid.query("eb_wall_plasma_current", value);
-        return value;
-    }();
-    return flag && WarpX::electromagnetic_solver_id == ElectromagneticSolverAlgo::HybridPIC
-        && EB::enabled();
+    return EBWallMode() == 1;
+}
+
+bool warpx::hybrid::UseEBWallExtendB ()
+{
+    return EBWallMode() >= 1;
 }
 
 namespace
