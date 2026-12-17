@@ -4441,6 +4441,39 @@ Maxwell solver: kinetic-fluid hybrid
     piecewise-constant-per-cell decision for all three components. Both are
     vacuum-favoring. Only supported in 3D and 2D (XZ) Cartesian geometry.
 
+.. pp:param:: hybrid_pic_model.eb_cut_cells_as_plasma
+    :type: ``bool``
+    :default: ``false``
+
+    With an embedded boundary and reflecting particles
+    (:pp:param:`boundary.particle_eb` = ``Reflecting`` or ``Thermal``), the stair-case E and B update
+    masks of the hybrid field solve treat the cut cells as plasma: only edges and faces of fully
+    covered cells are held at zero. The ions are reflected at the true (level-set) surface, so they
+    occupy the cut cells; with the default masks those cells are conductor for the field solve, and
+    the ions in them see :math:`E = 0` instead of the :math:`E_r` that balances
+    :math:`\boldsymbol{u}\times\boldsymbol{B}`. With this option the stair-case conductor surface lies
+    on the covered side of the true surface, in the region where the deposit fold places the mirror
+    image of the plasma. Only the component of E tangential to each stair-case facet is zeroed; the
+    normal component is set by Ohm's law. Supported in 3D, XZ and RZ.
+
+.. pp:param:: hybrid_pic_model.eb_wall_plasma_current
+    :type: ``int`` (0, 1 or 2)
+    :default: ``0``
+
+    Conductor model for embedded-boundary walls with the hybrid solver.
+
+    * ``0``: no special treatment.
+    * ``2``: the B points that Faraday's law does not update in the first conductor layer next to
+      updated points take the neighbors' value (:math:`rB_\theta` held in RZ). This is a current-free
+      extension used only by the particle gather, so that particles next to the wall see the field
+      just outside it rather than the conductor value. The surface current of the wall is left to
+      float. Intended with :math:`B = 0` deeper in the conductor, which the input sets in the initial
+      condition (E is zero there, so Faraday's law never changes it). Recommended.
+    * ``1``: as ``2``, and in addition the wall points of J that the Ampere solve does not update
+      take :math:`J = J_i + (J - J_i)_\mathrm{neighbors}` in Ohm's law (a zero-gradient electron
+      current). This drains the plasma next to the wall and, without resistivity, can drive a
+      grid-scale wall mode; kept for comparison.
+
 .. pp:param:: hybrid_pic_model.add_external_fields
     :type: ``bool``
     :default: ``false``
