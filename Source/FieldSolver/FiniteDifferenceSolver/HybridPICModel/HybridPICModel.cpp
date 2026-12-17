@@ -761,6 +761,12 @@ void HybridPICModel::CalculatePlasmaCurrent (
 
     auto& warpx = WarpX::GetInstance();
     ablastr::fields::VectorField current_fp_plasma = warpx.m_fields.get_alldirs(FieldType::hybrid_current_fp_plasma, lev);
+    // Conductor walls with B = 0 inside: current-free extension of B into the
+    // first conductor layer, for the gather next to the wall
+    if (warpx::hybrid::UseEBWallPlasmaCurrent()) {
+        warpx::hybrid::EBWallExtendB({Bfield[0], Bfield[1], Bfield[2]},
+                                     warpx.GetEBUpdateBFlag_fp()[lev], warpx.Geom(lev));
+    }
     warpx.get_pointer_fdtd_solver_fp(lev)->CalculateCurrentAmpere(
         current_fp_plasma, Bfield, eb_update_E, lev
     );
@@ -830,6 +836,14 @@ void HybridPICModel::HybridPICSolveE (
 
     ablastr::fields::VectorField current_fp_plasma = warpx.m_fields.get_alldirs(FieldType::hybrid_current_fp_plasma, lev);
     auto* const electron_pressure_fp = warpx.m_fields.get(FieldType::hybrid_electron_pressure_fp, lev);
+
+    // Conductor walls with B = 0 inside: Ohm's law takes the plasma-side current
+    // on the wall points, not J = 0 (nor the surface current)
+    if (warpx::hybrid::UseEBWallPlasmaCurrent()) {
+        warpx::hybrid::EBWallPlasmaCurrent(
+            {current_fp_plasma[0], current_fp_plasma[1], current_fp_plasma[2]},
+            {Jfield[0], Jfield[1], Jfield[2]}, eb_update_E, warpx.Geom(lev));
+    }
 
     // Solve E field in regular cells
     warpx.get_pointer_fdtd_solver_fp(lev)->HybridPICSolveE(
@@ -2750,6 +2764,11 @@ void HybridPICModel::BfieldEvolve (
             Bfield, Efield, Jfield, rhofield, eb_update_E,
             step, dt_half, lev, subcycling_half, ng, nodal_sync
         );
+        // Conductor walls with B = 0 inside: refresh the extension for the gather
+        if (warpx::hybrid::UseEBWallPlasmaCurrent()) {
+            warpx::hybrid::EBWallExtendB({Bfield[lev][0], Bfield[lev][1], Bfield[lev][2]},
+                                         warpx.GetEBUpdateBFlag_fp()[lev], warpx.Geom(lev));
+        }
     }
 }
 

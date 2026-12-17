@@ -39,6 +39,100 @@ bool warpx::hybrid::UseEBReflectingFold ()
 #endif
 }
 
+bool warpx::hybrid::UseEBWallPlasmaCurrent ()
+{
+    static bool const flag = [] {
+        bool value = false;
+        amrex::ParmParse const pp_hybrid("hybrid_pic_model");
+        pp_hybrid.query("eb_wall_plasma_current", value);
+        return value;
+    }();
+    return flag && WarpX::electromagnetic_solver_id == ElectromagneticSolverAlgo::HybridPIC
+        && EB::enabled();
+}
+
+namespace
+{
+    /** For each point not updated (mask 0) with updated neighbors (mask 1)
+     *  along the in-plane directions: f = base + mean over those neighbors of
+     *  scale(neighbor, point) * (src - sub)(neighbor). Reads only updated
+     *  points and writes only non-updated ones. */
+    template <typename Scale>
+    void FillFromUpdatedNeighbors (amrex::MultiFab& f, amrex::MultiFab const* sub,
+                                   amrex::MultiFab const* base, amrex::iMultiFab const& mask,
+                                   Scale const& scale)
+    {
+        int const ncomp = f.nComp();
+        for (amrex::MFIter mfi(f, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+            auto const& a = f.array(mfi);
+            auto const& m = mask.const_array(mfi);
+            bool const has_sub = (sub != nullptr);
+            auto const sa = has_sub ? sub->const_array(mfi) : amrex::Array4<amrex::Real const>{};
+            auto const ba = (base != nullptr) ? base->const_array(mfi) : amrex::Array4<amrex::Real const>{};
+            bool const has_base = (base != nullptr);
+            amrex::ParallelFor(mfi.tilebox(), ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n)
+            {
+                if (!m.contains(i, j, k) || m(i, j, k) != 0) { return; }
+                amrex::Real acc = 0._rt; int cnt = 0;
+                for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                    for (int s = -1; s <= 1; s += 2) {
+                        int ii = i, jj = j, kk = k;
+                        if (d == 0) { ii += s; } else if (d == 1) { jj += s; } else { kk += s; }
+                        if (!m.contains(ii, jj, kk) || m(ii, jj, kk) == 0 || !a.contains(ii, jj, kk)) { continue; }
+                        amrex::Real v = a(ii, jj, kk, n);
+                        if (has_sub) { v -= sa(ii, jj, kk, n); }
+                        acc += scale(i, ii)*v; ++cnt;
+                    }
+                }
+                if (cnt == 0) { return; }
+                a(i, j, k, n) = (has_base ? ba(i, j, k, n) : 0._rt) + acc/cnt;
+            });
+        }
+    }
+}
+
+void warpx::hybrid::EBWallPlasmaCurrent (
+    std::array<amrex::MultiFab*, 3> const& J,
+    std::array<amrex::MultiFab const*, 3> const& Ji,
+    std::array<std::unique_ptr<amrex::iMultiFab>, 3> const& eb_update_E,
+    amrex::Geometry const& geom)
+{
+    ABLASTR_PROFILE("warpx::hybrid::EBWallPlasmaCurrent()");
+    auto const one = [] AMREX_GPU_HOST_DEVICE (int, int) { return 1._rt; };
+    for (int c = 0; c < 3; ++c) {
+        // J = J_i + (J - J_i)(neighbors): zero-gradient electron current
+        FillFromUpdatedNeighbors(*J[c], Ji[c], Ji[c], *eb_update_E[c], one);
+        J[c]->FillBoundary(geom.periodicity());
+    }
+}
+
+void warpx::hybrid::EBWallExtendB (
+    std::array<amrex::MultiFab*, 3> const& B,
+    std::array<std::unique_ptr<amrex::iMultiFab>, 3> const& eb_update_B,
+    amrex::Geometry const& geom)
+{
+    ABLASTR_PROFILE("warpx::hybrid::EBWallExtendB()");
+    for (int c = 0; c < 3; ++c) {
+#if defined(WARPX_DIM_RZ)
+        // r B_theta held across the wall (current-free); other components copied
+        amrex::Real const rmin = geom.ProbLo(0);
+        amrex::Real const dr = geom.CellSize(0);
+        amrex::Real const sr = B[c]->ixType().nodeCentered(0) ? 0._rt : 0.5_rt;
+        bool const theta = (c == 1);
+        auto const scale = [=] AMREX_GPU_HOST_DEVICE (int i, int ii) {
+            if (!theta) { return 1._rt; }
+            amrex::Real const r = rmin + (i + sr)*dr;
+            amrex::Real const rn = rmin + (ii + sr)*dr;
+            return (r > 0._rt) ? rn/r : 1._rt;
+        };
+#else
+        auto const scale = [] AMREX_GPU_HOST_DEVICE (int, int) { return 1._rt; };
+#endif
+        FillFromUpdatedNeighbors(*B[c], nullptr, nullptr, *eb_update_B[c], scale);
+        B[c]->FillBoundary(geom.periodicity());
+    }
+}
+
 bool warpx::hybrid::UseEBCutCellsAsPlasma ()
 {
     static bool const flag = [] {

@@ -9,6 +9,10 @@
 
 #include <AMReX_Geometry.H>
 #include <AMReX_MultiFab.H>
+#include <AMReX_iMultiFab.H>
+
+#include <array>
+#include <memory>
 
 namespace warpx::hybrid
 {
@@ -18,6 +22,36 @@ namespace warpx::hybrid
      *         by the conducting wall.
      */
     [[nodiscard]] bool UseEBReflectingFold ();
+
+    /** \brief Whether the conductor walls (embedded boundaries) take B = 0
+     *  inside with a floating surface current (hybrid_pic_model.eb_wall_plasma_current,
+     *  default false): Ohm's law then uses the plasma-side current on the wall
+     *  points (EBWallPlasmaCurrent) and the gather a current-free extension of B
+     *  in the first conductor layer (EBWallExtendB). The deck sets B = 0 deeper
+     *  in the conductor; Faraday never updates it there (E = 0). */
+    [[nodiscard]] bool UseEBWallPlasmaCurrent ();
+
+    /** \brief Plasma-side current on the wall points: the J points the
+     *  Ampere solve does not update (conductor side of the stair-case surface)
+     *  that neighbor updated points take J = J_i + (J - J_i)(neighbors), the
+     *  zero-gradient electron current. Without it they stay J = 0, which sets
+     *  the electron velocity there to J_i/(n e); with B = 0 in the conductor,
+     *  the Ampere value would instead carry the whole surface current (a
+     *  grid-scale sheet) into the Hall term. */
+    void EBWallPlasmaCurrent (
+        std::array<amrex::MultiFab*, 3> const& J,
+        std::array<amrex::MultiFab const*, 3> const& Ji,
+        std::array<std::unique_ptr<amrex::iMultiFab>, 3> const& eb_update_E,
+        amrex::Geometry const& geom);
+
+    /** \brief Current-free extension of B into the first conductor layer:
+     *  B points Faraday does not update that neighbor updated points take the
+     *  neighbors' value (r B_theta held in RZ), so the particle gather next to
+     *  the wall sees the field just outside it rather than B = 0. */
+    void EBWallExtendB (
+        std::array<amrex::MultiFab*, 3> const& B,
+        std::array<std::unique_ptr<amrex::iMultiFab>, 3> const& eb_update_B,
+        amrex::Geometry const& geom);
 
     /** \brief Whether the stair-case E/B update masks treat cut cells as plasma
      *         (hybrid_pic_model.eb_cut_cells_as_plasma, default false): the ions
