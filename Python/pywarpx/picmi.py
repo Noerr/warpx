@@ -4533,6 +4533,15 @@ class FieldDiagnostic(picmistandard.PICMI_FieldDiagnostic, WarpXDiagnosticBase):
                     moment, species = dataname.split("_", 1)
                     for component in PQ_components[moment]:
                         fields_to_plot.add(f"{component}_{species}")
+                elif dataname.startswith("J_"):
+                    # Per-species current density J_<species>: all three components
+                    species = dataname[len("J_") :]
+                    for field_name in J_fields_list:
+                        fields_to_plot.add(f"{field_name.lower()}_{species}")
+                elif dataname.split("_", 1)[0] in J_fields_list:
+                    # One component of the per-species current density, e.g. Jx_<species>
+                    field_name, species = dataname.split("_", 1)
+                    fields_to_plot.add(f"{field_name.lower()}_{species}")
                 elif dataname == "dive":
                     fields_to_plot.add("divE")
                 elif dataname == "divb":
