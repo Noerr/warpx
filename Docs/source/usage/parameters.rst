@@ -1153,7 +1153,7 @@ Domain Boundary Conditions
 
 .. pp:param:: boundary.verboncoeur_axis_correction
     :type: ``bool``
-    :default: ``true``
+    :default: ``false`` with the finite-difference Maxwell solver in RZ and RCYLINDER, ``true`` otherwise
     :optional:
 
     Whether to apply the Verboncoeur correction on the charge and current density on axis when using RZ, RCYLINDER, or RSPHERE.
@@ -1161,6 +1161,11 @@ Domain Boundary Conditions
     In :cite:t:`param-VerboncoeurJCP2001`, it is shown that for cylindrical coordinates, using
     :math:`\pi*\Delta dr^2/3` instead will give a uniform density if the particle density is uniform.
     For spherical coordinates, using :math:`\pi*\Delta dr^3/4` similarly gives a uniform density.
+
+    With the finite-difference Maxwell solver (``algo.maxwell_solver = yee``) in RZ and RCYLINDER, the correction is off by default.
+    On the axis, this solver uses the integral form of Ampère's law and of the divergence over the disk of radius :math:`\Delta r/2`, so it conserves charge only with the cell volume :math:`\pi*\Delta dr^2/4`.
+    With the correction, it uses only 3/4 of the axial current deposited on the axis, and Gauss's law is no longer satisfied there.
+    Without the correction, the charge and current density in the output read high on the axis (by 4/3 for a uniform density and linear particle shape).
 
 Additional PML parameters
 -------------------------
