@@ -853,8 +853,30 @@ WarpX::ReadParameters ()
 #endif
 
 #if defined(WARPX_DIM_RZ) || defined(WARPX_DIM_RCYLINDER) || defined(WARPX_DIM_RSPHERE)
+#   if defined(WARPX_DIM_RZ) || defined(WARPX_DIM_RCYLINDER)
+        // On the axis, the finite-difference Maxwell solver uses the integral
+        // form of its equations over the axis cell of the Yee grid, the disk
+        // of radius dr/2. It conserves charge only if its sources are the
+        // charge and the current of that cell divided by the area of that
+        // disk. The correction divides them by a larger area: it is off by
+        // default with this solver.
+        const bool is_fdtd_maxwell_solver =
+            (electromagnetic_solver_id == ElectromagneticSolverAlgo::Yee) &&
+            (electrostatic_solver_id == ElectrostaticSolverAlgo::None);
+        if (is_fdtd_maxwell_solver) { m_verboncoeur_axis_correction = false; }
+#   endif
         const ParmParse pp_boundary("boundary");
         pp_boundary.query("verboncoeur_axis_correction", m_verboncoeur_axis_correction);
+#   if defined(WARPX_DIM_RZ) || defined(WARPX_DIM_RCYLINDER)
+        if (is_fdtd_maxwell_solver && m_verboncoeur_axis_correction) {
+            ablastr::warn_manager::WMRecordWarning(
+                "Boundary",
+                "boundary.verboncoeur_axis_correction is on with a finite-difference "
+                "Maxwell solver. The solver then uses only 3/4 of the axial current "
+                "deposited on the axis, and charge is not conserved there.",
+                ablastr::warn_manager::WarnPriority::medium);
+        }
+#   endif
 #endif
 
         // Read timestepping options
