@@ -85,6 +85,7 @@ jy_expr = (
 )
 
 solver = picmi.HybridPICSolver(
+    hall_divide_at_nodes=False,
     grid=grid,
     Te=Te,
     n0=n0,
