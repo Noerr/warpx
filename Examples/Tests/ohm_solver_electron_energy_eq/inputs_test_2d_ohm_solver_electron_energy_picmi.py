@@ -136,6 +136,7 @@ class ElectronEnergyCase(object):
         if self.relaxation_rate is not None:
             solver_kwargs["electron_ion_relaxation_rate"] = self.relaxation_rate
         self.solver = picmi.HybridPICSolver(
+            hall_divide_at_nodes=False,
             grid=self.grid,
             gamma=self.gamma_e,
             Te=self.te_eV,

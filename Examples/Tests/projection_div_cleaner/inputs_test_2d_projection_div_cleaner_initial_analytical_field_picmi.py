@@ -88,7 +88,7 @@ grid = picmi.Cartesian2DGrid(
     lower_boundary_conditions_particles=["absorbing", "absorbing"],
     upper_boundary_conditions_particles=["absorbing", "absorbing"],
 )
-solver = picmi.HybridPICSolver(grid=grid, n0=1e6, Te=0.0)
+solver = picmi.HybridPICSolver(grid=grid, hall_divide_at_nodes=False, n0=1e6, Te=0.0)
 
 #################################
 ######### DIAGNOSTICS ###########

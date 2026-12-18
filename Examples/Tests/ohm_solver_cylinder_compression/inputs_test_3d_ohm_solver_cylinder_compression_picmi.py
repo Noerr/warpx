@@ -277,6 +277,7 @@ class PlasmaCylinderCompression(object):
         }
 
         self.solver = picmi.HybridPICSolver(
+            hall_divide_at_nodes=False,
             grid=self.grid,
             gamma=5.0 / 3.0,
             Te=self.T_e,

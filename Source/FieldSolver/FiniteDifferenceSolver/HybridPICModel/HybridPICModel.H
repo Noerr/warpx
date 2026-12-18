@@ -554,8 +554,9 @@ public:
      *  multimode RZ, on the azimuthal sample grid) before averaging it to the
      *  Yee points. The legacy ordering (false) averages the numerator and
      *  divides by the averaged rho, which is not energy conserving where rho
-     *  varies on the grid scale and drives a grid-scale whistler there. */
-    bool m_hall_divide_at_nodes = true;
+     *  varies on the grid scale and drives a grid-scale whistler there.
+     *  Required input: there is no default. */
+    bool m_hall_divide_at_nodes = false;
 
     /** Plasma resistivity */
     std::string m_eta_expression = "0.0";

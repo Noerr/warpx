@@ -69,6 +69,7 @@ grid = picmi.CylindricalGrid(
 )
 
 simulation.solver = picmi.HybridPICSolver(
+    hall_divide_at_nodes=not args.legacy_hall_ordering,
     grid=grid,
     Te=Te,
     n0=n0,
@@ -111,10 +112,6 @@ simulation.add_diagnostic(
 )
 
 simulation.initialize_inputs()
-if args.legacy_hall_ordering:
-    from pywarpx import hybridpicmodel
-
-    hybridpicmodel.hall_divide_at_nodes = 0
 simulation.initialize_warpx()
 
 # Start from the stationary E (otherwise the first ion push sees E = 0).

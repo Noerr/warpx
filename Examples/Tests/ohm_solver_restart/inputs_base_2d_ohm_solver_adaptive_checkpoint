@@ -26,6 +26,7 @@ hybrid_pic_model.elec_temp = 10
 hybrid_pic_model.n0_ref = 1e19
 hybrid_pic_model.gamma = 1
 hybrid_pic_model.n_floor = 5e17
+hybrid_pic_model.hall_divide_at_nodes = 0
 hybrid_pic_model.substeps = 40
 hybrid_pic_model.use_rkf45 = 1
 
