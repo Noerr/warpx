@@ -4377,9 +4377,8 @@ Maxwell solver: kinetic-fluid hybrid
 
 .. pp:param:: hybrid_pic_model.hall_divide_at_nodes
     :type: ``bool``
-    :default: ``true``
-    :optional:
 
+    Required when :pp:param:`algo.maxwell_solver` is ``hybrid``; there is no default.
     If ``true``, the Hall term :math:`(\boldsymbol{J}-\boldsymbol{J}_i)\times\boldsymbol{B}/\rho` is
     divided by :math:`\rho` at the nodes, before it is averaged to the staggered locations of
     :math:`\boldsymbol{E}` (in RZ with :pp:param:`warpx.n_rz_azimuthal_modes` > 1, on the azimuthal

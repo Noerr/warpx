@@ -51,6 +51,7 @@ DT = 0.02 / w_ci
 T_RAMP = 10.0 * DT
 
 solver = picmi.HybridPICSolver(
+    hall_divide_at_nodes=False,
     grid=grid,
     gamma=5.0 / 3.0,
     Te=T_PLASMA,

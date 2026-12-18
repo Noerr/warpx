@@ -208,6 +208,7 @@ class ForceFreeSheetReconnection(object):
         #######################################################################
 
         self.solver = picmi.HybridPICSolver(
+            hall_divide_at_nodes=False,
             grid=self.grid,
             gamma=1.0,
             Te=self.Te,

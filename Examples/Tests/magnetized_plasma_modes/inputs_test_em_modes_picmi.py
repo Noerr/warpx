@@ -329,6 +329,7 @@ class EMModes(object):
 
         else:
             self.solver_obj = picmi.HybridPICSolver(
+                hall_divide_at_nodes=False,
                 grid=self.grid,
                 Te=self.T_plasma,
                 n0=self.n_plasma,

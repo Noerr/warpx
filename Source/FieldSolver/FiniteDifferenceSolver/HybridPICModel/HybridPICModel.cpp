@@ -67,7 +67,14 @@ void HybridPICModel::ReadParameters ()
     pp_hybrid.query("max_substep_attempts", m_max_substep_attempts);
 
     utils::parser::queryWithParser(pp_hybrid, "holmstrom_vacuum_region", m_holmstrom_vacuum_region);
-    utils::parser::queryWithParser(pp_hybrid, "hall_divide_at_nodes", m_hall_divide_at_nodes);
+    // Required: the two orderings of the Hall division give different results
+    // wherever rho varies on the grid scale, so the input has to choose one.
+    const int hall_divide_at_nodes_set = utils::parser::queryWithParser(
+        pp_hybrid, "hall_divide_at_nodes", m_hall_divide_at_nodes);
+    WARPX_ALWAYS_ASSERT_WITH_MESSAGE(hall_divide_at_nodes_set != 0,
+        "hybrid_pic_model.hall_divide_at_nodes must be set (1: divide the Hall "
+        "term by rho at the nodes, 0: divide the averaged numerator by the "
+        "averaged rho); it has no default");
 
     // edge | node | cell (see VacuumSeamSwitchMode); an unknown value aborts
     // naming the accepted values.

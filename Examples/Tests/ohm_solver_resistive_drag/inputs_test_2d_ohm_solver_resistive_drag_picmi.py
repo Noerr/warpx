@@ -199,6 +199,7 @@ class ResistiveDragMomentum(object):
             resistivity_kwargs = dict(plasma_resistivity=self.eta)
 
         self.solver = picmi.HybridPICSolver(
+            hall_divide_at_nodes=False,
             grid=self.grid,
             gamma=self.gamma_e,
             Te=self.te_eV,
