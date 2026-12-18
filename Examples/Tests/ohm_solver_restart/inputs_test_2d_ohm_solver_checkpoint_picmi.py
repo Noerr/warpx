@@ -63,6 +63,7 @@ A_ext = {
 }
 
 solver = picmi.HybridPICSolver(
+    hall_divide_at_nodes=False,
     grid=grid,
     gamma=5.0 / 3.0,
     Te=T_e,

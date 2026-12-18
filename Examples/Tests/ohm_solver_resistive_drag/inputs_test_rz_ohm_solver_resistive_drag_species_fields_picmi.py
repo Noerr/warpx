@@ -25,6 +25,7 @@ grid = picmi.CylindricalGrid(
 # Spitzer parser does. Registering it and the drag activates the per-species
 # deposition path whose SI units this test checks.
 solver = picmi.HybridPICSolver(
+    hall_divide_at_nodes=False,
     grid=grid,
     gamma=5.0 / 3.0,
     Te=100.0,

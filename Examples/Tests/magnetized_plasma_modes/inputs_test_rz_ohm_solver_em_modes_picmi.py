@@ -169,6 +169,7 @@ class CylindricalNormalModes(object):
         #######################################################################
 
         self.solver = picmi.HybridPICSolver(
+            hall_divide_at_nodes=False,
             grid=self.grid,
             Te=0.0,
             n0=self.n_plasma,
