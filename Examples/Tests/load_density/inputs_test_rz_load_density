@@ -16,6 +16,9 @@ geometry.prob_hi =  50.e-6    50.e-6
 #################################
 boundary.field_lo = none pec
 boundary.field_hi = pec pec
+# This test compares the charge density in the output with the loaded density,
+# also on the axis: use the correction that makes a uniform density read uniform.
+boundary.verboncoeur_axis_correction = 1
 
 #################################
 ############ NUMERICS ###########

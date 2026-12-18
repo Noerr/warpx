@@ -1,0 +1,45 @@
+# Test of charge conservation on the axis in RZ geometry, with the
+# electromagnetic Yee solver.
+# One macroparticle (a ring of charge) moves on a straight line that passes
+# within a fraction of a cell of the axis, with an axial velocity, and leaves
+# again. Gauss's law must hold near the axis all the time, also once the
+# macroparticle has left: div E = 0 there.
+
+max_step = 160
+amr.n_cell = 16 32
+amr.max_grid_size = 32
+amr.max_level = 0
+
+geometry.dims = RZ
+geometry.prob_lo = 0. 0.
+geometry.prob_hi = 16.e-6 32.e-6
+warpx.n_rz_azimuthal_modes = 1
+
+boundary.field_lo = none periodic
+boundary.field_hi = pec periodic
+boundary.particle_lo = none periodic
+boundary.particle_hi = absorbing periodic
+
+warpx.cfl = 0.9
+warpx.verbose = 0
+algo.maxwell_solver = yee
+algo.current_deposition = esirkepov
+algo.particle_shape = 1
+algo.particle_pusher = boris
+
+particles.species_names = beam
+beam.charge = -q_e
+beam.mass = m_e
+beam.injection_style = singleparticle
+# positions x, y, z: the line of motion passes at 0.3 cell from the axis
+beam.single_particle_pos = 6.e-6 0.3e-6 8.e-6
+beam.single_particle_u = -0.2 0.0 0.3
+beam.single_particle_weight = 1.0
+
+diagnostics.diags_names = diag1
+diag1.diag_type = Full
+diag1.format = openpmd
+diag1.openpmd_backend = h5
+diag1.intervals = 20
+diag1.fields_to_plot = divE rho
+diag1.write_species = 0
