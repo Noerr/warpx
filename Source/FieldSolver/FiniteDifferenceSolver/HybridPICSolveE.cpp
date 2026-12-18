@@ -1115,6 +1115,23 @@ void FiniteDifferenceSolver::HybridPICSolveECylindricalMultiMode (
 
             constexpr int NM = 2*MAX_PSEUDO_SPECTRAL_NMODES;
             constexpr int NT = MAX_PSEUDO_SPECTRAL_NTHETA;
+            const bool on_axis = domain_has_axis && (i == 0);
+
+            // J_r is cell-centered in r: its two neighbors of this node, at
+            // r -/+ dr/2, are averaged with weights proportional to their
+            // radius. This makes the average the adjoint, in the cylindrical
+            // volume measure, of the node-to-cell average that Pass 2 applies
+            // to the r component of the Hall term, so that the Hall term does
+            // no work on the current: sum(r E.J) = sum(r_node enE_nodal.J_nodal)
+            // = 0. An unweighted average leaves a mismatch of relative size
+            // dr/(2r), which is a numerical energy source next to the axis.
+            // On the axis the weights are singular and the value follows from
+            // the parity of the mode across r = 0, without reading the guard
+            // cells below the axis: J_r,m(-dr/2) = (-1)^(m+1) J_r,m(dr/2).
+            const Real r_node = rmin + i*dr;
+            const Real w_lo = on_axis ? 0._rt : (r_node - 0.5_rt*dr) / (2._rt*r_node);
+            const Real w_hi = on_axis ? 0._rt : (r_node + 0.5_rt*dr) / (2._rt*r_node);
+
             Real Br_m[NM]{}, Bt_m[NM]{}, Bz_m[NM]{};
             Real dJr_m[NM]{}, dJt_m[NM]{}, dJz_m[NM]{};
             for (int c = 0; c < ncomps; ++c) {
@@ -1122,15 +1139,19 @@ void FiniteDifferenceSolver::HybridPICSolveECylindricalMultiMode (
                 Bt_m[c] = Interp(Btheta, Btheta_stag, nodal, coarsen, i, j, 0, c);
                 Bz_m[c] = Interp(Bz, Bz_stag, nodal, coarsen, i, j, 0, c);
                 // J - J_i is linear in the modes
-                dJr_m[c] = Interp(Jr, Jr_stag, nodal, coarsen, i, j, 0, c)
-                         - Interp(Jir, Jr_stag, nodal, coarsen, i, j, 0, c);
+                if (on_axis) {
+                    const int m = (c + 1) / 2;
+                    dJr_m[c] = (m % 2 == 1) ? Jr(i, j, 0, c) - Jir(i, j, 0, c) : 0._rt;
+                } else {
+                    dJr_m[c] = w_lo * (Jr(i-1, j, 0, c) - Jir(i-1, j, 0, c))
+                             + w_hi * (Jr(i  , j, 0, c) - Jir(i  , j, 0, c));
+                }
                 dJt_m[c] = Interp(Jtheta, Jtheta_stag, nodal, coarsen, i, j, 0, c)
                          - Interp(Jit, Jtheta_stag, nodal, coarsen, i, j, 0, c);
                 dJz_m[c] = Interp(Jz, Jz_stag, nodal, coarsen, i, j, 0, c)
                          - Interp(Jiz, Jz_stag, nodal, coarsen, i, j, 0, c);
             }
 
-            const bool on_axis = domain_has_axis && (i == 0);
             if (on_axis) {
                 apply_axis_bc_vector_rt(nmodes, Br_m, Bt_m);
                 apply_axis_bc_vector_rt(nmodes, dJr_m, dJt_m);
