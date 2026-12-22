@@ -16,12 +16,24 @@
 # --- components that the deposition leaves in rho and J_z. The grids are split
 # --- into tiles in z, so that this is also tested at the tile boundaries.
 
+import argparse
+import sys
+
 import numpy as np
 
 import pywarpx
 from pywarpx import libwarpx, picmi
 
 constants = picmi.constants
+
+parser = argparse.ArgumentParser()
+parser.add_argument(
+    "--hall_divide_at_nodes",
+    help="divide the Hall term by rho at the nodes",
+    action="store_true",
+)
+args, left = parser.parse_known_args()
+sys.argv = sys.argv[:1] + left
 
 # Plasma: protons, n0, B0; drift speed v0 (cold ions)
 n0 = 1.0e20  # m^-3
@@ -110,6 +122,10 @@ simulation.add_diagnostic(
 pywarpx.warpx.get_bucket("fabarray").mfiter_tile_size = [1024000, 8]
 
 simulation.initialize_inputs()
+if args.hall_divide_at_nodes:
+    from pywarpx import hybridpicmodel
+
+    hybridpicmodel.hall_divide_at_nodes = 1
 simulation.initialize_warpx()
 
 # Start from the stationary E (otherwise the first ion push sees E = 0).
