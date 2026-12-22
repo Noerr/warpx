@@ -12,6 +12,7 @@ geometry.prob_hi     = 0.26  0.26
 
 boundary.field_lo = none periodic
 boundary.field_hi = pec periodic
+boundary.particle_eb = absorbing
 
 warpx.const_dt = 1e-10
 warpx.eb_implicit_function = "-(x**2 -0.2**2)"

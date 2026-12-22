@@ -18,6 +18,7 @@ geometry.prob_hi = 2e-6 2e-6
 # Boundary condition
 boundary.field_lo = absorbing_silver_mueller absorbing_silver_mueller
 boundary.field_hi = absorbing_silver_mueller absorbing_silver_mueller
+boundary.particle_eb = absorbing
 
 # Order of particle shape factors
 algo.particle_shape = 1

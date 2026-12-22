@@ -73,6 +73,7 @@ warpx.do_electrostatic = labframe
 boundary.field_lo = neumann neumann pec
 boundary.field_hi = neumann neumann neumann
 boundary.potential_lo_z = 0
+boundary.particle_eb = absorbing
 warpx.eb_implicit_function = "r = sqrt((abs(fmod(abs(x) + 0.5 * shift, beamlet_spacing) - 0.5 * beamlet_spacing))**2 + (abs(fmod(abs(y) + 0.5 * shift, beamlet_spacing) - 0.5 * beamlet_spacing))**2);
 if(((z>17e-3) and (r>2.5e-3)) or ((z<2e-3) and (z>0) and (r>3e-3)) or ((z>9.5e-3) and (z<15.5e-3) and (r>2e-3) and (r>2e-3+0.125*(z-11.5e-3))),
 1, -1 )"
