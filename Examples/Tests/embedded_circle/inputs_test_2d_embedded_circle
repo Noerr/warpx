@@ -26,6 +26,7 @@ boundary.field_lo = pec periodic
 boundary.field_hi = pec periodic
 boundary.particle_lo = absorbing periodic
 boundary.particle_hi = absorbing periodic
+boundary.particle_eb = absorbing
 algo.particle_shape = 1
 
 particles.species_names = electrons ar_ions

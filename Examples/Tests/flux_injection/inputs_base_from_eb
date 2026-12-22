@@ -16,6 +16,7 @@ algo.maxwell_solver = none
 warpx.const_dt = 0.5e-9
 
 # Embedded boundary
+boundary.particle_eb = absorbing
 warpx.eb_implicit_function = "-(x**2+y**2+z**2-2**2)"
 
 # particles

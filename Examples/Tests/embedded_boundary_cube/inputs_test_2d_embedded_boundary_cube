@@ -11,6 +11,7 @@ warpx.abort_on_warning_threshold = medium
 
 boundary.field_lo = pec pec
 boundary.field_hi = pec pec
+boundary.particle_eb = absorbing
 
 my_constants.xmin = -0.501 # Ensures that the stair-case EB is exactly at -0.5
 my_constants.zmin = -0.501 # Ensures that the stair-case EB is exactly at -0.5
