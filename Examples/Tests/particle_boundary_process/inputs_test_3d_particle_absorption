@@ -12,6 +12,7 @@ warpx.cfl = 0.99
 # Domain Boundary condition
 boundary.field_lo = pec pec pec
 boundary.field_hi = pec pec pec
+boundary.particle_eb = absorbing
 
 # Use parser to build EB
 # Note that for amrex EB implicit function, >0 is covered, =0 is boundary and <0 is regular.

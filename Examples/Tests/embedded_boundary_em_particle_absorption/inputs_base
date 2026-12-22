@@ -9,6 +9,7 @@ warpx.const_dt = 1.17957283598e-09
 warpx.use_filter = 0
 
 my_constants.R = 6.35
+boundary.particle_eb = absorbing
 warpx.eb_implicit_function = "(x**2 + y**2 - R**2)"
 
 particles.species_names = electron positron

@@ -1277,12 +1277,11 @@ additionally define the electric potential at the embedded boundary with an anal
 
 .. pp:param:: boundary.particle_eb
     :type: ``string``
-    :default: ``Absorbing``
-    :optional:
 
-    The boundary condition applied to the particles when they reach the surface of the embedded boundary. Options are:
+    The boundary condition applied to the particles when they reach the surface of the embedded boundary.
+    Required whenever the simulation has an embedded boundary. Options are:
 
-    * ``Absorbing``: Particles that reach the embedded boundary are deleted. This is the default behavior.
+    * ``Absorbing``: Particles that reach the embedded boundary are deleted.
 
     * ``Reflecting``: Particles that reach the embedded boundary are specularly reflected back into the simulation domain
 

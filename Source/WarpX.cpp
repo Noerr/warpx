@@ -293,8 +293,13 @@ void WarpX::MakeWarpX ()
     // Parse embedded boundary particle boundary condition
     if (EB::enabled()) {
         amrex::ParmParse const pp_boundary("boundary");
-        // Defaults to Absorbing; overwritten only if boundary.particle_eb is set.
-        pp_boundary.query_enum_case_insensitive("particle_eb", eb_particle_boundary);
+        // What happens to particles at the embedded boundary is a physics choice: no default.
+        WARPX_ALWAYS_ASSERT_WITH_MESSAGE(
+            pp_boundary.contains("particle_eb"),
+            "This simulation has an embedded boundary, so boundary.particle_eb must be set: "
+            "Absorbing, Reflecting, or Thermal "
+            "(PICMI: EmbeddedBoundary(particle_boundary_condition=...)).");
+        pp_boundary.get_enum_case_insensitive("particle_eb", eb_particle_boundary);
         WARPX_ALWAYS_ASSERT_WITH_MESSAGE(
             eb_particle_boundary == ParticleBoundaryType::Absorbing ||
             eb_particle_boundary == ParticleBoundaryType::Reflecting ||

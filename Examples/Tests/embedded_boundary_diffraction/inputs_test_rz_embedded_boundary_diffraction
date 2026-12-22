@@ -14,6 +14,7 @@ algo.particle_shape = 1
 
 boundary.field_lo = none absorbing_silver_mueller
 boundary.field_hi = pec absorbing_silver_mueller
+boundary.particle_eb = absorbing
 
 # Make the cylindrical object that the laser will diffract on
 my_constants.aperture_l = 0.01

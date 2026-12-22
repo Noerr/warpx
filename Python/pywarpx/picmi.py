@@ -3536,11 +3536,13 @@ class EmbeddedBoundary(
         default=None,
         description="Whether to cover cells with multiple cuts. (If False, this will raise an error if some cells have multiple cuts)",
     )
-    particle_boundary_condition: Literal["Absorbing", "Reflecting", "Thermal"] = Field(
-        default="Absorbing",
+    particle_boundary_condition: (
+        Literal["Absorbing", "Reflecting", "Thermal"] | None
+    ) = Field(
+        default=None,
         description=(
             "Boundary condition applied to particles reaching the embedded boundary; sets ``boundary.particle_eb``. "
-            "Options: "
+            "Required: WarpX stops at initialization if it is not set. Options: "
             "'Absorbing': particles are deleted. "
             "'Reflecting': particles are specularly reflected back into the domain. "
             "'Thermal': particles are re-emitted from a wall Maxwellian (per-species thermal speed set via the grid's "
