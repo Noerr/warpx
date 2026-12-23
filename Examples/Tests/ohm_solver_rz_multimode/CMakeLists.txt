@@ -22,6 +22,16 @@ add_warpx_test(
 )
 
 add_warpx_test(
+    test_rz_ohm_solver_multimode_hall_work_picmi  # name
+    RZ  # dims
+    1  # nprocs
+    "inputs_test_rz_ohm_solver_multimode_hall_work_picmi.py"  # inputs
+    "analysis_hall_work.py"  # analysis
+    OFF  # checksum
+    OFF  # dependency
+)
+
+add_warpx_test(
     test_rz_ohm_solver_multimode_helicon_picmi  # name
     RZ  # dims
     1  # nprocs
