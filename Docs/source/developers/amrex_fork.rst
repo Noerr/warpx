@@ -11,7 +11,9 @@ temporary diagnostics commit ``f4f45de84`` was not carried forward, and the two
 buffer-size lines of ``beb8c444b``'s instrumentation were dropped where they
 conflicted with upstream's reworked ``packBuffer`` and receive buffer
 (AMReX #6222, #6229). The commit hashes below are those of the original fork
-commits.
+commits. An eighth commit, unrelated to checkpoints, makes the normal deviates
+on the CPU independent of the standard library; see
+:ref:`developers-amrex-fork-normal`.
 
 They address three *different* defects. The first two both surface during
 checkpoint **restart** and were conflated during the investigation; the third
@@ -324,6 +326,32 @@ The positive confirmation of the fix is the ``EARLY-OUT`` line during
 lines (per-rank read sizes, tile resizes, send/receive buffer sizes) and an
 ``AMREX_RESTART_PRESIZE`` option that measurement showed to be a no-op; neither
 is on this branch.
+
+.. _developers-amrex-fork-normal:
+
+Normal deviates that do not depend on the standard library (``77b60d841``)
+---------------------------------------------------------------------------
+
+Upstream AMReX draws normal deviates on the CPU with
+``std::normal_distribution``, whose algorithm the C++ standard leaves to the
+implementation. For the same seed, libstdc++ (Linux) and libc++ (macOS) return
+different values, while ``std::mt19937`` and the uniform deviates are the same
+with both. A run with random particle loading on macOS was therefore a
+different realization from the same run on Linux, and its checksums could not
+be compared with the benchmarks, which are generated on Linux.
+
+The fork computes the deviates with the Marsaglia polar method, in the order
+and with the arithmetic of libstdc++:
+
+- with libstdc++ the values are unchanged, bit for bit;
+- with libc++ they are now the values of libstdc++, up to the rounding of
+  ``std::log`` (3e-4 of the deviates differ, by at most 2 ulp).
+
+The GPU generators are not affected, and ``Random_int`` (used to shuffle
+collision pairs), ``RandomPoisson`` and ``RandomGamma`` still use the standard
+distributions, so tests with collisions still differ between macOS and Linux.
+This change is intended as an upstream AMReX pull request; it is carried here
+until that is merged.
 
 Status
 ------
